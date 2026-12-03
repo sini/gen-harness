@@ -22,8 +22,9 @@ in
   name,
   testModules,
   # The paths this suite reads BESIDES its collection root, declared as data so the runner can
-  # check them. A suite whose cells only read modules under `testModules` declares nothing:
-  # the collection root is covered unconditionally.
+  # check them. A suite whose cells only read `testModules`, `lib/` and `examples/` declares
+  # nothing: the collection root is covered unconditionally, and the harness joins the other two
+  # wherever the source carries them (`readRootsDeclared` below).
   #
   # ★ CONCATENATED WITH `testModules`, NEVER DEFAULTED TO IT. Written `readRoots ? [ testModules ]`
   # this would be a Nix default, and a Nix default is REPLACED rather than extended — so the first
@@ -52,14 +53,18 @@ let
   # (`read-roots-guard.nix`, `flake.nix`'s `lib.readRootsGuard`) can take the same paths a
   # non-mkCi consumer would have to derive itself otherwise (`den-hoag-g2glu`).
   #
-  # `examples/` joins BY CONSTRUCTION, never by declaration: the examples guard reads it
-  # (`examples-guard.nix`), and a member that forgot to declare it would be the fail-open this
-  # removes — an untracked example is absent from the source and silently absent from totality.
-  readRootsDeclared = [
-    testModules
-  ]
-  ++ readRoots
-  ++ (import ./examples-guard.nix { inherit lib; }).readRoot inputs.self.sourceInfo.outPath;
+  # `examples/` and `lib/` join BY CONSTRUCTION, never by declaration, wherever the source carries
+  # them. The examples guard reads `examples/` (`examples-guard.nix`), and a member that forgot to
+  # declare it would be the fail-open this removes — an untracked example is absent from the source
+  # and silently absent from totality. `lib/` is the same case: suites enumerate it (`readDir` purity
+  # scans, census cells), so an untracked, unimported `lib/*.nix` is absent from the source and
+  # silently skipped by every such cell while `ci` stays green.
+  readRootsDeclared =
+    let
+      derived = (import ./examples-guard.nix { inherit lib; }).readRoot;
+      src = inputs.self.sourceInfo.outPath;
+    in
+    [ testModules ] ++ readRoots ++ derived "examples" src ++ derived "lib" src;
 
   # The declared read domain, as worktree-relative pathspecs for the shell half of the guard.
   # Derived HERE, once, from the same values the harness hands `import-tree` and the cells —

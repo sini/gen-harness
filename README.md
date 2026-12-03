@@ -197,9 +197,11 @@ one value, never two statements of one check. `publicationRoots` is a second, pe
 `testModules` is covered unconditionally, so **most suites declare nothing**. A suite that reads
 outside its collection root — a corpus of documents, a fixture tree beside `ci/` — lists those
 paths in `readRoots`, and they are **added** to the collection root rather than replacing it.
-`examples/` is added by the harness whenever the repository carries it, with the same semantics as
-every other root: a gitignored file under it, such as a `result` link left by `nix build` inside an
-example, is refused too.
+`examples/` and `lib/` are added by the harness whenever the repository carries them, with the same
+semantics as every other root: a gitignored file under either, such as a `result` link left by
+`nix build` inside an example, is refused too. A suite that walks the whole repository (a `readDir`
+from the repository root) still reads outside every root: the source root cannot be a worktree-mode
+root, since it would refuse every gitignored byte in the checkout, so such a walk is not guarded.
 
 ### Tools
 

@@ -102,11 +102,13 @@ in
       lib.filterAttrs (_: isIntegration) declared
     );
 
-  # The read root `mkCi` adds when the evaluated source carries `examples/`, so `ci`'s git-unknown
-  # refusal covers it with the same semantics as every other root, gitignored files included. An
-  # `examples/` that is entirely untracked is absent from the source and gets neither this root nor
-  # the totality cell: a never-committed example, not a published one rotting.
-  readRoot = root: lib.optional (builtins.pathExists (root + "/examples")) (root + "/examples");
+  # `dir: root: [ <root>/<dir> ] or [ ]`: a read root `mkCi` adds when the evaluated source carries
+  # `<dir>/` (`examples/`, `lib/`), so `ci`'s git-unknown refusal covers it with the same semantics
+  # as every other root, gitignored files included. A directory that is entirely untracked is absent
+  # from the source and gets no root (for `examples/`, no totality cell either): a never-committed
+  # example, not a published one rotting. The condition is load-bearing: a root missing from the
+  # source makes `readroots.nix` throw, and a repository without `lib/` (this one) is ordinary.
+  readRoot = dir: root: lib.optional (builtins.pathExists (root + "/${dir}")) (root + "/${dir}");
 
   # `{ root, declared, excluded }` -> the `gen-ci-examples` suite, `{ }` when there is nothing to
   # hold: no `examples/`, nothing declared and nothing excluded. A consumer that declares nothing

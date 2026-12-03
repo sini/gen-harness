@@ -358,13 +358,57 @@ in
     # `mkCi` adds `examples/` to the read roots exactly when the source carries it.
     test-the-read-root-is-added-only-where-examples-exists = {
       expr = {
-        present = map toString (guard.readRoot clean);
-        absent = guard.readRoot fx;
+        present = map toString (guard.readRoot "examples" clean);
+        absent = guard.readRoot "examples" fx;
       };
       expected = {
         present = [ "${toString clean}/examples" ];
         absent = [ ];
       };
     };
+
+    # The JOIN itself, read through `mkCi`: the domain the guard is handed (`readRootsDeclared`)
+    # over a source carrying `lib/` and no `examples/`, and over `clean/`, which carries
+    # `examples/` and no `lib/`. Deleting either join from `mkCi.nix` reds this cell; the
+    # function cell above would stay green.
+    test-mkCi-joins-lib-and-examples-only-where-the-source-carries-them =
+      let
+        testModules = ./_fixtures/plane/none;
+        declared =
+          src:
+          map toString
+            (inputs.gen-harness.lib.mkCi {
+              inputs = {
+                inherit (inputs) nixpkgs gen-harness;
+                self = {
+                  outPath = src;
+                  sourceInfo.outPath = src;
+                };
+              };
+              name = "fixture";
+              inherit testModules;
+              extraModules = [
+                { gen.ci.rootSurface.entry = "not-owed"; }
+                ({ readRootsDeclared, ... }: { flake.readRootsProbe = readRootsDeclared; })
+              ];
+            }).readRootsProbe;
+        withLib = fx + "/lib-only";
+      in
+      {
+        expr = {
+          present = declared withLib;
+          absent = declared clean;
+        };
+        expected = {
+          present = map toString [
+            testModules
+            (withLib + "/lib")
+          ];
+          absent = map toString [
+            testModules
+            (clean + "/examples")
+          ];
+        };
+      };
   };
 }
