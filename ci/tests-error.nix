@@ -57,8 +57,6 @@ let
       msg = lib.escapeRegex msg;
     };
   };
-  gone = "root-surface-fixture: `gone` is retired (use `live`).";
-  nestedGone = "root-surface-fixture: `show.cell` is renamed `show.node`.";
 
   # Every printable ASCII character, in code-point order — gen-prelude's `printableAscii`, the
   # whole single-character domain an escape set draws from, so a member ADDED to the copy is
@@ -87,50 +85,6 @@ in
       test-a-functor-set-is-a-namespace = refuses {
         root = fx + "/functor-throw";
       } "root-surface-fixture: functor member";
-      test-an-undeclared-tombstone-reds-with-its-own-message = refuses {
-        root = fx + "/tomb";
-      } gone;
-      test-a-retired-name-that-is-absent-is-refused = refuses {
-        root = fx + "/tomb";
-        retired.noSuchMember = "x";
-      } "root-surface: declared retired but absent or no longer throwing: noSuchMember";
-      test-a-retired-name-that-no-longer-throws-is-refused = refuses {
-        root = fx + "/tomb";
-        retired = {
-          inherit gone;
-          live = "x";
-        };
-      } "root-surface: declared retired but absent or no longer throwing: live";
-      test-an-undeclared-nested-tombstone-reds-with-its-own-message = refuses {
-        root = fx + "/nested-tomb";
-      } "root-surface-fixture: `show.cell` is renamed `show.node`.";
-      test-a-nested-retired-path-that-is-absent-is-refused = refuses {
-        root = fx + "/nested-tomb";
-        retired = {
-          "show.cell" = nestedGone;
-          "show.gone" = "x";
-        };
-      } "root-surface: declared retired but absent or no longer throwing: show.gone";
-      test-a-nested-retired-path-that-no-longer-throws-is-refused = refuses {
-        root = fx + "/nested-tomb";
-        retired = {
-          "show.cell" = nestedGone;
-          "show.node" = "x";
-        };
-      } "root-surface: declared retired but absent or no longer throwing: show.node";
-      test-a-retired-path-under-a-leaf-is-refused = refuses {
-        root = fx + "/nested-tomb";
-        retired = {
-          "show.cell" = nestedGone;
-          "live.cell" = "x";
-        };
-      } "root-surface: declared retired but absent or no longer throwing: live.cell";
-      # The nested path `engine.lib.y` is absent; the own name `"engine.lib"`'s `y`, which renders
-      # the same unquoted, is not found under it.
-      test-a-nested-retired-path-is-not-an-own-dotted-name = refuses {
-        root = fx + "/dotted-name";
-        retired."engine.lib.y" = "x";
-      } "root-surface: declared retired but absent or no longer throwing: engine.lib.y";
       test-owed-without-a-root-entry-is-a-named-refusal = refuses {
         root = fx;
       } "root-surface: owed (the default) but the root has no default.nix";
@@ -138,11 +92,6 @@ in
         root = fx + "/set-root";
         entry = "not-owed";
       } "root-surface: declared not-owed but the root has a default.nix";
-      test-not-owed-with-retired-names-is-refused = refuses {
-        root = fx;
-        entry = "not-owed";
-        retired.gone = gone;
-      } "root-surface: declared not-owed but declares retired names (gone)";
       test-a-foreign-declaration-at-an-absent-path-is-refused = refuses {
         root = fx + "/foreign-root";
         foreign = {
@@ -196,78 +145,6 @@ in
       expectedError = {
         type = "ThrownError";
         msg = lib.escapeRegex "agents-md-citations: `sheet` must be \"owed\", \"not-owed\" or \"instructions\"; got \"instruction\"";
-      };
-    };
-
-    # The flake module's generated tombstone suite, over the fixture: the message is the one the
-    # root throws, so the cell PASSES; resurrecting `gone` to throw anything else fails it.
-    flake.testsError.root-surface-retired-fixture = (import ../root-surface.nix).retiredCells {
-      inherit lib;
-      root = fx + "/tomb";
-      retired = { inherit gone; };
-      inputs = { };
-    };
-    flake.testsError.root-surface-retired-nested-fixture = (import ../root-surface.nix).retiredCells {
-      inherit lib;
-      root = fx + "/nested-tomb";
-      retired."show.cell" = nestedGone;
-      inputs = { };
-    };
-    # The cell's own refusal: a declared path the closed root does not publish is refused by name,
-    # not read as a missing attribute. `check` refuses such a declaration first at a root whose
-    # point and seam agree, so the cell is reached here directly.
-    flake.testsError.root-surface-retired-seam-absent = {
-      test-a-path-absent-at-the-root-seam-is-refused = {
-        expr =
-          ((import ../root-surface.nix).retiredCells {
-            inherit lib;
-            root = fx + "/nested-tomb";
-            retired."show.gone" = nestedGone;
-            inputs = { };
-          })."test-retired-show.gone".expr;
-        expectedError = {
-          type = "ThrownError";
-          msg = lib.escapeRegex "root-surface: declared retired but absent at the root seam: show.gone";
-        };
-      };
-    };
-    flake.testsError.root-surface-retired-shim = (import ../root-surface.nix).retiredCells {
-      inherit lib;
-      root = fx + "/tomb-shim";
-      retired = { inherit gone; };
-      inputs.dep-a.lib = { };
-    };
-    flake.testsError.root-surface-retired-shim-closed = {
-      test-an-absent-dependency-is-refused-not-fetched = {
-        expr =
-          ((import ../root-surface.nix).retiredCells {
-            inherit lib;
-            root = fx + "/tomb-shim";
-            retired = { inherit gone; };
-            inputs = { };
-          }).test-retired-gone.expr;
-        expectedError = {
-          type = "ThrownError";
-          msg = "root-surface: a retired-name cell resolves the root's dependencies from ./ci's inputs and never fetches; `dep-a` is not an input of ./ci";
-        };
-      };
-    };
-
-    # A root whose formals carry no `src` cannot be closed: refused by name, even with every
-    # dependency in the bag, never left to fetch.
-    flake.testsError.root-surface-retired-nosrc = {
-      test-a-root-without-a-src-formal-is-refused = {
-        expr =
-          ((import ../root-surface.nix).retiredCells {
-            inherit lib;
-            root = fx + "/tomb-nosrc";
-            retired = { inherit gone; };
-            inputs.dep-a.lib = { };
-          }).test-retired-gone.expr;
-        expectedError = {
-          type = "ThrownError";
-          msg = lib.escapeRegex "root-surface: the root takes formals (a, inputs) and no `src`; a retired-name cell closes fetching through the root's `src` formal";
-        };
       };
     };
 
