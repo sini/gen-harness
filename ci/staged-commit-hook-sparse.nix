@@ -29,6 +29,7 @@
       staged = inputs.gen-harness.lib.stagedCommitHook {
         inherit pkgs package;
         configFile = config;
+        rev = null;
         wholeTree = [ "^w\\.nix$" ];
       };
     in

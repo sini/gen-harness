@@ -13,7 +13,7 @@
   perSystem =
     { pkgs, ... }:
     let
-      cells = 41;
+      cells = 47;
       witness = pkgs.writeShellScript "witness" ''
         sha256sum "$ORACLE_REPO/u.txt" | cut -c1-64 > "$ORACLE_WORK/in-window.sha"
         if [ -s "$ORACLE_WORK/target" ]; then echo late >> "$ORACLE_REPO/$(cat "$ORACLE_WORK/target")"; fi
@@ -30,6 +30,7 @@
       staged = inputs.gen-harness.lib.stagedCommitHook {
         inherit pkgs package;
         configFile = config;
+        rev = null;
         chained = [ "chain.sh" ];
         postCommit = [
           "post-fail.sh"
@@ -42,6 +43,16 @@
       bare = inputs.gen-harness.lib.stagedCommitHook {
         inherit pkgs package;
         configFile = config;
+        rev = null;
+      };
+      # The writer GUARDED by a flake revision: the commit the oracle's `own` fixture makes with
+      # fixed identity and dates. Nothing declared for the two further slots, so unguarded it would
+      # delete a foreign repository's gen-harness slots, as it did den-ag-design's (den-hoag-0f5jl).
+      guardRev = "fa112403776aa287cb69a1c9ff356dbfe93f1bde";
+      guarded = inputs.gen-harness.lib.stagedCommitHook {
+        inherit pkgs package;
+        configFile = config;
+        rev = guardRev;
       };
       closure = pkgs.closureInfo { rootPaths = [ staged.hook ]; };
     in
@@ -58,6 +69,9 @@
             POST_HOOK = staged.postCommitHook;
             PUSH_HOOK = staged.prePushHook;
             INSTALL_BARE = bare.install;
+            GUARD_INSTALL = guarded.install;
+            GUARD_HOOK = guarded.hook;
+            GUARD_REV = guardRev;
           }
           ''
             rc=0

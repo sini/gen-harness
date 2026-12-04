@@ -476,6 +476,11 @@ in
         stagedHook = import ./staged-commit-hook.nix {
           inherit pkgs;
           inherit (config.pre-commit.settings) package configFile;
+          # The revision the writer requires of the cwd's repository (`staged-commit-hook.nix`,
+          # "THE TARGET IS THE FLAKE'S OWN REPOSITORY"). A dirty tree's is its HEAD's.
+          rev = lib.removeSuffix "-dirty" (
+            inputs.self.sourceInfo.rev or inputs.self.sourceInfo.dirtyRev or ""
+          );
           chained = commitHookChained;
           postCommit = commitHookPostCommit;
           prePush = commitHookPrePush;

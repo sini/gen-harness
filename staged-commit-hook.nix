@@ -12,8 +12,13 @@
 # it only by judging the working tree instead of the commit. So this is a construction: the hooks
 # run in an EXPORT of the tree the commit records, and the shared checkout is only read.
 #
-# `{ pkgs, package, configFile, chained ? [ ], wholeTree ? null, postCommit ? [ ], prePush ? [ ] }`
+# `{ pkgs, package, configFile, rev, chained ? [ ], wholeTree ? null, postCommit ? [ ], prePush ? [ ] }`
 #   -> `{ hook; install; postCommitHook; prePushHook; }`:
+#   rev      the commit the devshell's flake was built from, or `null`. The writer touches the
+#            hooks of the repository under the cwd only when that repository holds `rev`, so a
+#            devshell entered from inside another repository writes nothing there (one stderr line
+#            names both). `null` writes unguarded, for a caller with no flake revision; it has no
+#            default, so every caller states which it is.
 #   hook     the hook script, a store derivation. It names `package` and `configFile` by store
 #            path, so its closure holds both and one GC root on it keeps the hook runnable.
 #   install  the slot writer, run at devshell entry (stderr only).
@@ -52,6 +57,7 @@
   pkgs,
   package,
   configFile,
+  rev,
   chained ? [ ],
   wholeTree ? null,
   postCommit ? [ ],
@@ -223,6 +229,19 @@ let
     # GUARDED against running with no repository underfoot (a tarball checkout, a sandboxed build):
     # unguarded, `rev-parse` fails and the devshell entrypoint's `set -euo pipefail` aborts entry.
     common_dir=$(${git} rev-parse --path-format=absolute --git-common-dir 2>/dev/null) || exit 0
+    ${optionalString (rev != null) ''
+      # ★ THE TARGET IS THE FLAKE'S OWN REPOSITORY, NOT THE CWD'S. `nix develop <other>/ci` run from
+      # inside this repository's checkout would otherwise write <other>'s hooks here, and remove the
+      # slots this repository declared (den-hoag-0f5jl: three occurrences). `PRJ_ROOT` cannot tell
+      # them apart: devshell sets it to `$PWD` under `nix develop`. The flake's revision can: every
+      # checkout and linked worktree of the flake's repository shares the objects that hold it.
+      if ! ${git} cat-file -e ${escapeShellArg "${rev}^{commit}"} 2>/dev/null; then
+        echo "gen-harness: NOT touching hooks: $(${git} rev-parse --show-toplevel) does not hold this devshell's flake revision ${
+          if rev == "" then "(none: the flake has no git revision)" else rev
+        }, so it is another repository. Enter the devshell from the flake's own checkout." >&2
+        exit 0
+      fi
+    ''}
     hooks=$common_dir/hooks
     slot=$hooks/pre-commit
     mkdir -p "$hooks"

@@ -2,7 +2,8 @@
 # no timing — the hooks THEMSELVES observe and write the checkout inside the commit's own window.
 # Env: HOOK, INSTALL, POST_HOOK and PUSH_HOOK (the shipped `stagedCommitHook` outputs, built with
 # one chained, two post-commit and one pre-push command), INSTALL_BARE (the writer of the same
-# construction with no post-commit or pre-push command declared).
+# construction with no post-commit or pre-push command declared), GUARD_INSTALL and GUARD_HOOK (the
+# same construction guarded by the flake revision GUARD_REV, nothing declared for the further slots).
 # Prints one PASS/FAIL line per cell; the caller holds the count.
 set -uo pipefail
 work=$(mktemp -d)
@@ -220,6 +221,40 @@ git add c.txt
 git commit -qm missing > "$work/11c.log" 2>&1
 cell missing-declared-command-refuses "$?:$(grep -c 'refused: chain.sh is declared and tracked' "$work/11c.log")" "1:1"
 git checkout -q HEAD -- chain.sh
+# 12. the guarded writer touches only a repository holding the flake's revision (den-hoag-0f5jl)
+own=$work/own
+git init -q "$own"
+printf 'own\n' > "$own/f"
+git -C "$own" add f
+GIT_AUTHOR_DATE=1970-01-01T00:00:00Z GIT_COMMITTER_DATE=1970-01-01T00:00:00Z git -C "$own" commit -qm own --no-verify
+cell guard-fixture-is-the-flake-revision "$(git -C "$own" rev-parse HEAD)" "$GUARD_REV"
+# 12a. a foreign repository: another consumer's gen-harness slots, a hooksPath, the retired
+# provisioner; entered from a subdirectory. Unguarded, the writer replaces, deletes and unsets them.
+alien=$work/alien
+mkdir -p "$alien/sub"
+git -C "$alien" init -q
+printf '#!/bin/sh\n# gen-harness: staged-tree commit hook (another consumer)\nexit 0\n' > "$alien/.git/hooks/pre-commit"
+printf '#!/bin/sh\n# gen-harness: post-commit hook (another consumer)\n' > "$alien/.git/hooks/post-commit"
+printf '#!/bin/sh\n# gen-harness: pre-push hook (another consumer)\n' > "$alien/.git/hooks/pre-push"
+printf '#!/bin/sh\n# gen-harness: materialises (another consumer)\n' > "$alien/.git/hooks/post-checkout"
+git -C "$alien" config core.hooksPath .git/hooks
+alien_state() { (cd "$alien/.git" && find . -path ./objects -prune -o -type f -print | sort | xargs sha256sum; git config --get core.hooksPath) | sha256sum; }
+asha=$(alien_state)
+nargs=$(wc -l < "$work/nix-store.args")
+(cd "$alien/sub" && "$GUARD_INSTALL") > "$work/guard1.out" 2> "$work/guard1.log"
+rc=$?
+cell guard-foreign-repo-untouched "$rc:$(alien_state)" "0:$asha"
+cell guard-foreign-roots-nothing "$(wc -l < "$work/nix-store.args")" "$nargs"
+cell guard-foreign-names-both "$(wc -c < "$work/guard1.out"):$(wc -l < "$work/guard1.log"):$(grep -cF "$alien does not hold this devshell's flake revision $GUARD_REV" "$work/guard1.log")" "0:1:1"
+# 12b. positive controls: the flake's own checkout, and a linked worktree of it, still install
+(cd "$own" && "$GUARD_INSTALL") > "$work/guard2.log" 2>&1
+cmp -s "$GUARD_HOOK" "$own/.git/hooks/pre-commit" && r=same || r=differs
+cell guard-own-checkout-installs "$r" same
+git -C "$own" worktree add -q --detach "$work/own-wt" HEAD
+rm -f "$own/.git/hooks/pre-commit"
+(cd "$work/own-wt" && "$GUARD_INSTALL") > "$work/guard3.log" 2>&1
+cmp -s "$GUARD_HOOK" "$own/.git/hooks/pre-commit" && r=same || r=differs
+cell guard-own-worktree-installs "$r" same
 cell no-export-leaked "$(find "$TMPDIR" -mindepth 1 -maxdepth 1 | wc -l)" 0
 if [ "$fail" != 0 ]; then
   for f in "$work"/*.log; do echo "── $f"; cat "$f"; done
