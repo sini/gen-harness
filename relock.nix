@@ -93,8 +93,7 @@ pkgs.writeShellApplication {
         "working tree. The working tree is never written. A cell that does not hold prints" \
         "INTEGRATION-RED on stderr and exits 4, with every lock written." \
         "" \
-        "relock --hub is RETIRED (it pinned inputs to the hub's revisions). Use bare relock for this" \
-        "repository, and den-ag-design's relock-all to move the whole gen graph to its tips." >&2
+        "den-ag-design's relock-all moves the whole gen graph to its tips." >&2
     }
 
     # The worktree, NAMED rather than assumed, for the reason `readRootsGuard` states: the devshell
@@ -465,10 +464,6 @@ pkgs.writeShellApplication {
         fi
         ;;
 
-      # `--hub` (converge onto the hub's pins) is RETIRED and lands here as an unknown option,
-      # whose usage names the replacement. Owner ruling 2026-09-23, den-hoag-n76a7 arm δ: every
-      # lock points at the latest revision, so a mode that pins a member to the hub's closure has
-      # no remaining purpose — and its node selection moved pins backwards.
       -*)
         printf '%s: unknown option %s\n' "$self" "$mode" >&2
         usage

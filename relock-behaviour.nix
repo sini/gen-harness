@@ -641,11 +641,10 @@ let
       locks = "unchanged";
     }
     {
-      # ★ THE RETIRED MODE FAILS LOUDLY, like `--fresh` above. `--hub` converged a member onto the
-      # hub's pins; it was retired by owner ruling 2026-09-23 (`den-hoag-n76a7`, arm δ). Typed from
-      # muscle memory it must reach the unknown-option branch, never a converge and never the bare
-      # act — and the usage printed there names what replaced it.
-      label = "the-retired-hub-mode-is-refused-and-names-its-replacement";
+      # ★ AN UNKNOWN OPTION FAILS LOUDLY, like `--fresh` above: it reaches the unknown-option
+      # branch, never a converge and never the bare act, and the usage printed there names no
+      # option this command does not take.
+      label = "an-unknown-option-is-refused-with-the-usage";
       fixture = "two-act";
       args = [ "--hub" ];
       rc = 2;
@@ -656,6 +655,7 @@ let
       forbids = [
         "converging onto"
         "bumping every declared input"
+        "relock --hub"
       ];
       locks = "unchanged";
     }

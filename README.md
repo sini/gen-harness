@@ -238,11 +238,6 @@ Exit 4 is the step's own code. The locks are written and kept, and the tooling h
 cannot classify anything and prints that it did not run. `relock --help`
 has the rest.
 
-`relock --hub`, which converged both locks onto the gen hub's pins, is retired and now refused as an
-unknown option. Every lock is meant to point at the latest revision, so there is nothing to converge
-onto: use bare `relock` for one repository, and den-ag-design's `relock-all` to move the whole gen
-graph to its tips in dependency order.
-
 ### The three-evaluator workflow
 
 The gen libraries must work under upstream Nix, Determinate Nix and Lix (owner ruling,
