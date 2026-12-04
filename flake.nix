@@ -79,9 +79,8 @@
     # must run ONE predicate and two constructions of it drift.
     lib.checks.ciSelfInput = import ./ci-self-input.nix;
 
-    # A source root, and the consumer's declared obligation (`entry`, `retired`). Published for the
-    # same non-mkCi consumer as its neighbours. The tombstone message cells are the flake module's
-    # (`retiredCells` in the same file); a direct consumer declaring `retired` owes them itself.
+    # A source root, and the consumer's declared obligation (`entry`). Published for the same
+    # non-mkCi consumer as its neighbours.
     lib.checks.rootSurface = (import ./root-surface.nix).check;
 
     # A declarer's `checks.tests-error`, for a caller outside that declarer's flake: the hub judges

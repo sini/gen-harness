@@ -6,11 +6,9 @@
 # the root at the point it declares and forces every name it publishes.
 #
 # ★ WHAT THE GREEN SAYS, AND NOTHING MORE. At this library's own declared point (`import <root> { }`,
-# or the root itself when it is a set), every published name evaluates to WHNF, and every declared
-# tombstone throws. For a roster member the declared point is its root-lock pins, which is exactly
-# what a standalone consumer receives. That a tombstone's message is EXACTLY its declared text is the
-# error plane's half, and it is judged at a different point — see TOMBSTONES below. A root whose
-# defaults are NOT root-lock pins is held at whatever those defaults are, and the green says only
+# or the root itself when it is a set), every published name evaluates to WHNF. For a roster member
+# the declared point is its root-lock pins, which is exactly what a standalone consumer receives. A
+# root whose defaults are NOT root-lock pins is held at whatever those defaults are, and the green says only
 # that: gen-vars' `lib ? null` point walks 19 of the 29 names its flake's `lib` publishes. It says
 # nothing about the library applied at any other point; the hub's and the corpus's application (f at
 # the hub's pins) is theirs to hold.
@@ -39,27 +37,11 @@
 # gen-bind, host, k = 16 / 20 / 22 => 1.4 / 3.2 / 8.6 s. No live consumer has that shape (every
 # live walk <= 5.5 s upstream).
 #
-# ★ TOMBSTONES ARE PUBLISHED NAMES, DECLARED BY PATH WITH THEIR EXACT MESSAGE (den-hoag-o6b81).
-# `retired.<name-path> = <msg>` keys the path as `foreign` below keys it, so a top-level name is its
-# own key and a nested one is `"show.cell"`. It excludes the path from the walk and refuses the
-# declaration if nothing throws there: the path is absent, under a leaf, or forces cleanly. That a
-# tombstone throws EXACTLY its message cannot be read here — Nix exposes no thrown message to
-# evaluation — so `retiredCells` below generates one error-plane cell per entry, and the
-# error plane pins the message. Those cells declare the plane (`error-plane-declared.nix`), so
-# `checks.tests-error` runs them in every column with no plane file (den-hoag-o7kjc).
-# ★ THE GUARANTEE IS SPLIT ACROSS TWO POINTS (den-hoag-o7kjc). `check` holds "the name throws" at
-# the declared point (root-lock pins, outside the sandbox). `retiredCells` holds "the message is
-# exactly `m`" with the root applied through its `src`/`inputs` seam to `./ci`'s inputs, so the cell
-# never fetches inside the error plane's offline sandbox. The two together say "a standalone
-# consumer receives exactly `m`" only because a tombstone's message is a CLOSED LITERAL in the root's
-# own tree, the same text at either point; a message interpolating, or a value reachable through, a
-# dependency value is outside that premise, and neither half would see the difference.
-#
 # ★ FOREIGN ROOTS ARE DECLARED (den-hoag-ydm94 R9 (a)). A namespace re-exported from another eval
 # (ADR-0014: re-handing, not constructing) is not this library's published surface: the re-export
 # site is its own published name, what the name points at is not. `foreign.<path> = <origin>` names
 # such a site; the walk forces it to WHNF and does not descend. A declaration the walk never stopped
-# at (an absent path, a leaf, a path under a tombstone or under another declared root) is refused by
+# at (an absent path, a leaf, or a path under another declared root) is refused by
 # name, so a declaration is live exactly when the walk used it. The key is the path as the walk
 # renders it, without the `lib.` prefix, a segment that is not a plain identifier quoted as nixpkgs
 # `showAttrPath` quotes it: an own name `"engine.lib"` and the nested path `engine.lib` are distinct
@@ -89,34 +71,6 @@ let
       builtins.replaceStrings [ "$" ] [ "\\$" ] (builtins.toJSON n);
   render = p: n: if p == "" then seg n else "${p}.${seg n}";
 
-  # The value at a rendered path, descending only plain namespaces the walk would descend, and
-  # forcing nothing but them. `seg` is prefix-free, so at most one name renders as the path or as a
-  # prefix of it ending at a segment boundary. `{ found = false; }` when no name is there.
-  lookup =
-    p: v: k:
-    let
-      hits = builtins.filter (
-        n:
-        let
-          q = render p n;
-        in
-        q == k || builtins.substring 0 (builtins.stringLength q + 1) k == "${q}."
-      ) (builtins.attrNames v);
-      n = builtins.head hits;
-      q = render p n;
-      t = builtins.tryEval v.${n};
-    in
-    if hits == [ ] then
-      { found = false; }
-    else if q == k then
-      {
-        found = true;
-        value = v.${n};
-      }
-    else if t.success && ns t.value then
-      lookup q t.value k
-    else
-      { found = false; };
 in
 {
   inherit point;
@@ -129,24 +83,15 @@ in
       # under the `?dir=ci` layout is `<root>/ci`.
       root,
       entry ? "owed",
-      retired ? { },
       foreign ? { },
     }:
     let
       hasRoot = builtins.pathExists (root + "/default.nix");
-      retiredNames = builtins.attrNames retired;
       green = pkgs.runCommand "${name}-root-surface" { } "touch $out";
 
       owed =
         let
           s = point root;
-          stale = builtins.filter (
-            k:
-            let
-              l = lookup "" s k;
-            in
-            !l.found || (builtins.tryEval l.value).success
-          ) retiredNames;
           # Returns the declared foreign roots it stopped at.
           walk =
             p: v:
@@ -156,26 +101,21 @@ in
                 x = v.${n};
                 q = render p n;
               in
-              if retired ? ${q} then
-                acc
-              else
-                builtins.addErrorContext "root-surface: while forcing the published name lib.${q}" (
-                  builtins.seq x (
-                    if !(ns x) then
-                      acc
-                    else if foreign ? ${q} then
-                      acc ++ [ q ]
-                    else
-                      acc ++ walk q x
-                  )
+              builtins.addErrorContext "root-surface: while forcing the published name lib.${q}" (
+                builtins.seq x (
+                  if !(ns x) then
+                    acc
+                  else if foreign ? ${q} then
+                    acc ++ [ q ]
+                  else
+                    acc ++ walk q x
                 )
+              )
             ) [ ] (builtins.attrNames v);
           stopped = walk "" s;
           unreached = builtins.filter (k: !(builtins.elem k stopped)) (builtins.attrNames foreign);
         in
-        if stale != [ ] then
-          throw "root-surface: declared retired but absent or no longer throwing: ${builtins.concatStringsSep ", " stale}"
-        else if unreached != [ ] then
+        if unreached != [ ] then
           throw "root-surface: declared foreign but the walk never reached a namespace there: ${builtins.concatStringsSep ", " unreached}"
         else
           builtins.seq stopped green;
@@ -189,8 +129,6 @@ in
         throw "root-surface: declared not-owed but the root has a default.nix; drop the declaration, or remove the root entry"
       else if foreign != { } then
         throw "root-surface: declared not-owed but declares foreign roots (${builtins.concatStringsSep ", " (builtins.attrNames foreign)}); a not-owed root publishes no names"
-      else if retired != { } then
-        throw "root-surface: declared not-owed but declares retired names (${builtins.concatStringsSep ", " retiredNames}); a tombstone is a published name, and a not-owed root publishes none"
       else
         pkgs.runCommand "${name}-root-surface" { }
           "echo 'root-surface declared not-owed and the root has no default.nix; the declaration is the subject, and it holds.'; touch $out"
@@ -198,52 +136,4 @@ in
       throw "root-surface: owed (the default) but the root has no default.nix; declare gen.ci.rootSurface.entry = \"not-owed\" if this repository publishes no root entry"
     else
       owed;
-
-  # One error-plane cell per declared tombstone, asserting the exact message. Merged into
-  # `flake.testsError` by the flake module. The root is applied with its dependencies from `./ci`'s
-  # `inputs` and its `src` closed — the resolver seam the roster's root shims declare so a caller can
-  # make fetching impossible — so a dependency absent from `./ci` is refused by name in every column,
-  # never fetched by whichever evaluator happens to reach the network. A root that takes formals and
-  # no `src` cannot be closed, and is refused by name rather than silently left open.
-  retiredCells =
-    {
-      lib,
-      root,
-      retired,
-      inputs,
-    }:
-    let
-      seam = {
-        inputs = builtins.mapAttrs (_: i: i.lib) inputs;
-        src =
-          segs:
-          throw "root-surface: a retired-name cell resolves the root's dependencies from ./ci's inputs and never fetches; `${builtins.concatStringsSep "." segs}` is not an input of ./ci";
-      };
-      f = import root;
-      formals = builtins.functionArgs f;
-      closed =
-        if !builtins.isFunction f then
-          f
-        else if formals != { } && !(formals ? src) then
-          throw "root-surface: the root takes formals (${builtins.concatStringsSep ", " (builtins.attrNames formals)}) and no `src`; a retired-name cell closes fetching through the root's `src` formal, so this root would fetch inside the error plane's sandbox. Declare `src` as the roster's root shims do"
-        else
-          f (builtins.intersectAttrs formals seam);
-    in
-    lib.mapAttrs' (
-      n: m:
-      lib.nameValuePair "test-retired-${n}" {
-        expr =
-          let
-            l = lookup "" closed n;
-          in
-          if l.found then
-            l.value
-          else
-            throw "root-surface: declared retired but absent at the root seam: ${n}";
-        expectedError = {
-          type = "ThrownError";
-          msg = "^" + lib.escapeRegex m + "$";
-        };
-      }
-    ) retired;
 }

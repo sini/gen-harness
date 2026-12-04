@@ -51,7 +51,6 @@ let
   # Bound HERE for the same reason again, and read by both the check and the generated cells.
   rootSurface = import ./root-surface.nix;
   rsEntry = config.gen.ci.rootSurface.entry;
-  rsRetired = config.gen.ci.rootSurface.retired;
   rsForeign = config.gen.ci.rootSurface.foreign;
   # Bound HERE for the same reason again, and read by `ci-plane-coverage`.
   evaluatorsDeclared = config.gen.ci.evaluators;
@@ -209,25 +208,10 @@ in
       `checks.root-surface` holds. `owed`: the root is applied at its declared point
       (`import <root> { }`, or the root itself when it is a set) and every published name — a path
       through plain namespaces, with `_type`-tagged values, derivations and functions as leaves —
-      must evaluate to WHNF, except the declared `retired` tombstones, and the walk does not
-      descend into a declared `foreign` root. The green says that of the
+      must evaluate to WHNF, and the walk does not descend into a declared `foreign` root. The green says that of the
       library at its OWN declared point only (for a roster member, its root-lock pins), never at
       any other. `not-owed`: no root `default.nix` may exist, and that declaration is the check's
       subject. Declare it in the same commit as the harness bump that brings this option.
-    '';
-  };
-
-  options.gen.ci.rootSurface.retired = lib.mkOption {
-    type = lib.types.attrsOf lib.types.str;
-    default = { };
-    description = ''
-      Tombstones: `<name-path> = <the EXACT message its throw carries>`, the path keyed as `foreign`
-      keys it, so a top-level name is its own key and a nested one is `"show.cell"`. Each path is
-      excluded from the walk, refused if nothing throws there (absent, under a leaf, or forcing
-      cleanly), and pinned to its message by one generated
-      `flake.testsError.root-surface-retired.test-retired-<name-path>` cell forced at the root
-      seam, with its dependencies from `./ci`'s inputs. That cell declares the error plane, so
-      `checks.tests-error` runs it in every column.
     '';
   };
 
@@ -242,8 +226,8 @@ in
       not this library's published surface, so the walk forces each declared path to WHNF and does
       not descend into it. The key is the path as the walk's error context renders it, without the
       `lib.` prefix, a segment that is not a plain identifier quoted as nixpkgs `showAttrPath`
-      quotes it. A declaration the walk never stops at (absent, a leaf, under a tombstone or under
-      another declared root) is refused by name, and so is any declaration beside `entry =
+      quotes it. A declaration the walk never stops at (absent, a leaf, or under another declared
+      root) is refused by name, and so is any declaration beside `entry =
       "not-owed"`. The check cannot verify that a declared path is foreign; the origin is stated
       for the reader.
     '';
@@ -348,17 +332,7 @@ in
         }).flake;
     };
 
-    # One error-plane cell per declared tombstone (`root-surface.nix`, `retiredCells`). Only a
-    # declarer of tombstones gets the suite, and the suite is itself a declaration of the plane.
-    flake.testsError = lib.mkIf (rsRetired != { }) {
-      root-surface-retired = rootSurface.retiredCells {
-        inherit lib inputs;
-        root = inputs.self.sourceInfo.outPath;
-        retired = rsRetired;
-      };
-    };
-
-    # The condition sits on the whole definition, as `flake.testsError` does above: `flake.tests`
+    # The condition sits on the whole definition: `flake.tests`
     # is `lazyAttrsOf`, so an `mkIf` on the attribute's VALUE keeps the name with `{ }` behind it,
     # a phantom suite every `attrNames` reader counts.
     flake.tests = lib.mkIf (examplesSuite != { }) { gen-ci-examples = examplesSuite; };
@@ -655,7 +629,6 @@ in
           inherit pkgs name;
           root = inputs.self.sourceInfo.outPath;
           entry = rsEntry;
-          retired = rsRetired;
           foreign = rsForeign;
         };
 
