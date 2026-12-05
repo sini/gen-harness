@@ -50,6 +50,8 @@ cmp -s "$POST_HOOK" .git/hooks/post-commit && r=same || r=differs
 cell install-writes-post-commit "$r" same
 cmp -s "$PUSH_HOOK" .git/hooks/pre-push && r=same || r=differs
 cell install-writes-pre-push "$r" same
+# A fresh repository gets exactly the declared slots and nothing else: no other hook, no leftover temp file.
+cell install-writes-only-declared-slots "$(ls -A .git/hooks | grep -v '\.sample$' | tr '\n' ' ')" "post-commit pre-commit pre-push "
 ino=$(stat -c %i .git/hooks/pre-commit)
 "$INSTALL" > "$work/install2.log" 2>&1
 cell install-compares-before-writing "$(stat -c %i .git/hooks/pre-commit)" "$ino"
@@ -71,6 +73,17 @@ printf '#!/bin/sh\n# someone else'"'"'s post-commit\n' > "$foreign2/.git/hooks/p
 f2sha=$(sha256sum < "$foreign2/.git/hooks/post-commit")
 (cd "$foreign2" && "$INSTALL") > "$work/install4.log" 2>&1
 cell install-keeps-foreign-post-commit "$(grep -c 'NOT installing the post-commit' "$work/install4.log"):$(sha256sum < "$foreign2/.git/hooks/post-commit")" "1:$f2sha"
+# A user-managed hook and a user-set core.hooksPath are the user's: the writer changes neither.
+userhp=$work/userhp
+git init -q "$userhp"
+mkdir -p "$userhp/.githooks"
+printf '#!/bin/sh\n# a user-managed pre-commit\nexit 0\n' > "$userhp/.githooks/pre-commit"
+printf '#!/bin/sh\n# a user-managed pre-commit\nexit 0\n' > "$userhp/.git/hooks/pre-commit"
+chmod +x "$userhp/.githooks/pre-commit" "$userhp/.git/hooks/pre-commit"
+git -C "$userhp" config core.hooksPath .githooks
+ush=$(cat "$userhp/.githooks/pre-commit" "$userhp/.git/hooks/pre-commit" | sha256sum)
+(cd "$userhp" && "$INSTALL") > "$work/install-userhp.log" 2>&1
+cell install-keeps-user-hooksPath "$(git -C "$userhp" config --get core.hooksPath):$(cat "$userhp/.githooks/pre-commit" "$userhp/.git/hooks/pre-commit" | sha256sum)" ".githooks:$ush"
 
 # ── the hook ──
 # Every commit below runs under a private TMPDIR, which must be empty after it: a hook that `exec`s
