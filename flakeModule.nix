@@ -684,9 +684,7 @@ in
         '';
 
         devshells.default = {
-          # The commit hook's slot writer (`staged-commit-hook.nix`), which also removes the two
-          # artefacts the old installer left in every checkout: a relative `core.hooksPath` and the
-          # retired post-checkout provisioner.
+          # The commit hook's slot writer (`staged-commit-hook.nix`).
           #
           # STDERR, never stdout: `nix develop --command X > f` would capture what it prints as X's
           # output. A CI runner is always a first entry, so the process plane's
