@@ -50,9 +50,11 @@
 # linked against the upstream nix-expr of the CALLER's ci-locked nixpkgs, whatever the column
 # installs. Measured at gen-harness's own lock (2026-09-24): nix-unit 2.35.1 on nix-expr 2.35.2.
 #
-# The pins are read against their evaluators' latest releases by `evaluator-pins.sh`, a GATING job
-# of gen-harness's own CI: a pin behind its latest release reds gen-harness, and a bump reaches a
-# caller through its relock.
+# The pins are read against their evaluators' latest releases by `evaluator-pins.sh`, in the
+# `evaluator-freshness` job of gen-harness's own CI. That is a REPORT (CURRENT, STALE or UNKNOWN),
+# never a gate: an upstream release moves it on unchanged inputs. A STALE pin is owed a bump, which
+# reaches a caller through its relock. Acceptance, which gates, is `evaluator identity` below and
+# `ci/tests/engine-pins.nix`.
 name: evaluators
 
 on:

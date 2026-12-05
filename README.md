@@ -328,8 +328,13 @@ failure to a scratch branch, run `gh workflow run ci.yml --ref <branch>`, read t
 the branch. GitHub accepts the dispatch only if the default branch's `ci.yml` declares the trigger,
 so it goes in every caller on `main`. The reusable workflow stays `workflow_call` only.
 
-The pins are each evaluator's latest release. `./evaluator-pins.sh` compares them with the upstream,
-Determinate and Lix release feeds, and a pin behind is red in this repository's CI. It is a workflow
+The pins are owed each evaluator's latest release. `./evaluator-pins.sh` compares them with the
+upstream, Determinate and Lix release feeds and reports FRESHNESS: CURRENT, STALE (naming both
+versions) or UNKNOWN when a feed cannot be read. This repository's CI shows that status as an
+annotation and in the job summary, and it never reds the run, because an upstream release changes it
+on unchanged inputs. A STALE pin is owed a bump through a relock. ACCEPTANCE is separate and gates:
+each column's `evaluator identity` step holds the running binary to its pin, and
+`ci/tests/engine-pins.nix` holds each pin to its engine input. The freshness reader is a workflow
 job, not a flake check, because reading the latest release needs the network.
 
 ## The `genPrelude` surface, and the conformance rule

@@ -13,25 +13,62 @@ jobs:
   evaluators:
     uses: ./.github/workflows/evaluators.yml
 
-  # The pins in `evaluators.yml` must be each evaluator's LATEST release (owner, "latest pins"):
-  # gating, and here rather than in the reusable workflow, so a new evaluator release reds the repo
-  # that holds the pins and never a caller. The arms re-prove each run that the reader can red and
-  # can say it could not measure — a reader only ever seen green is not shown to discriminate.
-  evaluator-pins:
+  # FRESHNESS, REPORTED AND NEVER GATING (den-hoag-pnegn). Each pin in `evaluators.yml` is owed its
+  # evaluator's LATEST release (owner, "latest pins"), and that is read here, in the repository that
+  # holds the pins and never in a caller. An upstream release moves it on unchanged inputs, so its
+  # status (CURRENT, STALE with both versions, or UNKNOWN when the feeds cannot be read) is an
+  # annotation and a job-summary line, and does not red the run. ACCEPTANCE is separate and gates:
+  # `evaluator identity` in every column and `ci/tests/engine-pins.nix`. The arms are deterministic
+  # (an injected latest, a dead proxy) and gate: a reader only ever seen to say one status is not
+  # shown to discriminate.
+  evaluator-freshness:
     runs-on: ubuntu-latest
     defaults:
       run:
         shell: bash
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - name: every pin is its evaluator's latest release
-        run: ./evaluator-pins.sh
-      - name: the reader reds a pin behind its latest, and names could-not-measure
+      - name: freshness of every pin against its evaluator's latest release (reported, not gating)
         run: |
-          behind=$RUNNER_TEMP/behind.yml
-          sed -E 's/^(  NIX_VERSION: ")[^"]*"/\12.35.1"/' .github/workflows/evaluators.yml > "$behind"
-          if cmp -s "$behind" .github/workflows/evaluators.yml; then echo "seed wrote nothing"; exit 1; fi
-          rc=0; ./evaluator-pins.sh "$behind" || rc=$?
+          rc=0; ./evaluator-pins.sh > "$RUNNER_TEMP/freshness.log" 2>&1 || rc=$?
+          cat "$RUNNER_TEMP/freshness.log"
+          case "$rc" in
+            0) s=CURRENT ;;
+            1) s=STALE ;;
+            2) s=UNKNOWN ;;
+            *) echo "::error::the freshness reader itself failed, exit $rc"; exit 1 ;;
+          esac
+          if [ "$s" != CURRENT ]; then
+            grep '^FRESHNESS \(STALE\|UNKNOWN\)' "$RUNNER_TEMP/freshness.log" | while IFS= read -r l; do
+              echo "::warning title=evaluator freshness $s::$l"
+            done
+          fi
+          { echo "### Evaluator freshness: $s"; echo; sed 's/^/    /' "$RUNNER_TEMP/freshness.log"; } >> "$GITHUB_STEP_SUMMARY"
+      - name: the reader says CURRENT, STALE and UNKNOWN
+        run: |
+          wf=.github/workflows/evaluators.yml
+          pin() { sed -n "s/^  $1: \"\([^\"]*\)\".*/\1/p" "$wf"; }
+          n=$(pin NIX_VERSION); d=$(pin DETERMINATE_VERSION); l=$(pin LIX_VERSION)
+          [ -n "$n" ] && [ -n "$d" ] && [ -n "$l" ]
+          # upstream equal to every pin: CURRENT
+          rc=0; LATEST_NIX=$n LATEST_DETERMINATE=$d LATEST_LIX=$l ./evaluator-pins.sh || rc=$?
+          [ "$rc" -eq 0 ]
+          # upstream ahead of a pin: STALE, naming both versions
+          rc=0; out=$(LATEST_NIX=$n LATEST_DETERMINATE=99.0.0 LATEST_LIX=$l ./evaluator-pins.sh) || rc=$?
+          echo "$out"
           [ "$rc" -eq 1 ]
-          rc=0; https_proxy=http://127.0.0.1:9 ./evaluator-pins.sh || rc=$?
+          grep -Fqx "FRESHNESS STALE: upstream ahead: Determinate 99.0.0 > pinned $d — bump DETERMINATE_VERSION in $wf through a relock" <<< "$out"
+          # a pin behind in the file, upstream at today's pins: STALE
+          behind=$RUNNER_TEMP/behind.yml
+          sed -E 's/^(  NIX_VERSION: ")[^"]*"/\12.35.1"/' "$wf" > "$behind"
+          if cmp -s "$behind" "$wf"; then echo "seed wrote nothing"; exit 1; fi
+          rc=0; LATEST_NIX=$n LATEST_DETERMINATE=$d LATEST_LIX=$l ./evaluator-pins.sh "$behind" || rc=$?
+          [ "$rc" -eq 1 ]
+          # the feeds unreachable: UNKNOWN, never CURRENT
+          rc=0; out=$(https_proxy=http://127.0.0.1:9 ./evaluator-pins.sh 2>&1) || rc=$?
+          echo "$out"
+          [ "$rc" -eq 2 ]
+          grep -q '^FRESHNESS UNKNOWN: ' <<< "$out"
+          # one source set and empty: UNKNOWN
+          rc=0; LATEST_NIX=$n LATEST_DETERMINATE='' LATEST_LIX=$l ./evaluator-pins.sh || rc=$?
           [ "$rc" -eq 2 ]

@@ -196,7 +196,7 @@ Current output (verbatim):
 {"checks":["agentsMdCitations","ciPlaneCoverage","ciSelfInput","errorPlane","evaluators","mdformatPlugins","rootSurface","treefmtTreeRoot"],"failMessage":["lib"],"lockedRepo":[],"mdformatBasePlugins":["names","plugins"],"mkCi":["extraModules","inputs","name","readRoots","specialArgs","testModules"],"processPlane":["lockEngines","name","pkgs"],"readRootsGuard":["name","pkgs","publicationRoots","roots","sourceRoot"],"relock":["name","pkgs","scanner"],"serialEval":["pkgs"],"stagedCommitHook":["chained","configFile","package","pkgs","postCommit","prePush","rev","wholeTree"]}
 ```
 
-**Checks.** From the repository root; CI runs them in all three columns of `.github/workflows/evaluators.yml`, which this repository calls locally, and `./evaluator-pins.sh` gates the columns' pins on each evaluator's latest release:
+**Checks.** From the repository root; CI runs them in all three columns of `.github/workflows/evaluators.yml`, which this repository calls locally, and `./evaluator-pins.sh` reports each pin's freshness against its evaluator's latest release (exit 0 CURRENT, 1 STALE, 2 UNKNOWN; CI shows the status and never reds on it):
 
 ```sh
 nix develop ./ci --command ci
