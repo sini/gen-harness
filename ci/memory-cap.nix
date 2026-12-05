@@ -4,15 +4,16 @@
 # that records its arguments and then runs the command; the real kill at the cap is measured outside
 # the sandbox (the a4rdd spec's probe). The wiring cells read the two runners the hook execs
 # (`pre-commit.settings.hooks.{ci,ci-error}.entry`) for the cap's store path, so reverting either
-# runner's `exec "${memoryCap}"` reds here, not only an edit to the cap itself. The cell count is
-# held with equality.
+# runner's `exec "${memoryCap}"` reds here, not only an edit to the cap itself. `published-is-internal`
+# holds `lib.memoryCap` (flake.nix) to the cap the runners exec, so a consumer's hook that takes the
+# published value runs the same cap. The cell count is held with equality.
 # shortcut: Linux-only cells (memory-cap.nix execs directly on Darwin); split the expectation when a darwin column builds checks.
-{ ... }:
+{ inputs, ... }:
 {
   perSystem =
     { pkgs, config, ... }:
     let
-      cells = 15;
+      cells = 16;
       cap = import ../memory-cap.nix {
         inherit pkgs;
         name = "oracle";
@@ -21,6 +22,10 @@
       };
       # The cap exactly as `flakeModule.nix` builds it for this repository's runners.
       hookCap = import ../memory-cap.nix {
+        inherit pkgs;
+        name = "gen-harness";
+      };
+      published = inputs.gen-harness.lib.memoryCap {
         inherit pkgs;
         name = "gen-harness";
       };
@@ -71,6 +76,7 @@
             grep -qF ${hookCap} "''${h#*:}" && w=capped || w=uncapped
             cell "wiring-''${h%%:*}" "$w" capped
           done
+          cell published-is-internal ${published} ${hookCap}
         } > cells.out
         cat cells.out
         n=$(grep -c '^PASS ' cells.out || true)

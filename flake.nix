@@ -160,5 +160,12 @@
     # `flakeModule.nix` imports the same file. `{ pkgs, package, configFile, chained ? [ ] }` ->
     # `{ hook; install; }` (den-hoag-commit-hook-stash-shared-checkout-ddjy2).
     lib.stagedCommitHook = import ./staged-commit-hook.nix;
+
+    # The memory cap the commit hook's runners exec, published for a consumer hook that evaluates
+    # beyond the harness runners (gen-demo's touched-cells hook): a commit is the one evaluation no
+    # caller wraps, so a consumer's own hook owes the same cap, not a second construction of it.
+    # `flakeModule.nix` imports the same file, the `readRootsGuard` pattern. `{ pkgs, name,
+    # memoryMax ? "12G", swapMax ? "2G" }` -> a script: `<cap> <cmd> [args…]` (den-hoag-6p8v8).
+    lib.memoryCap = import ./memory-cap.nix;
   };
 }
