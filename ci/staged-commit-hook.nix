@@ -13,7 +13,7 @@
   perSystem =
     { pkgs, ... }:
     let
-      cells = 47;
+      cells = 55;
       witness = pkgs.writeShellScript "witness" ''
         sha256sum "$ORACLE_REPO/u.txt" | cut -c1-64 > "$ORACLE_WORK/in-window.sha"
         if [ -s "$ORACLE_WORK/target" ]; then echo late >> "$ORACLE_REPO/$(cat "$ORACLE_WORK/target")"; fi
@@ -54,6 +54,21 @@
         configFile = config;
         rev = guardRev;
       };
+      # Two revisions of one repository declaring different chained commands: the fixed commits
+      # the oracle's `per` fixture makes on branches `a` and `b`.
+      revA = "87b885812271b55d9a40a36f1f7a74d780e5eb02";
+      revB = "005947d9cc224b242ca68a7dae3e76c0bf868354";
+      perRev =
+        rev: chained:
+        inputs.gen-harness.lib.stagedCommitHook {
+          inherit
+            pkgs
+            package
+            rev
+            chained
+            ;
+          configFile = config;
+        };
       closure = pkgs.closureInfo { rootPaths = [ staged.hook ]; };
     in
     {
@@ -65,6 +80,7 @@
               package
             ];
             HOOK = staged.hook;
+            SLOT = staged.slot;
             INSTALL = staged.install;
             POST_HOOK = staged.postCommitHook;
             PUSH_HOOK = staged.prePushHook;
@@ -72,6 +88,14 @@
             GUARD_INSTALL = guarded.install;
             GUARD_HOOK = guarded.hook;
             GUARD_REV = guardRev;
+            INSTALL_A = (perRev revA [ "a.sh" ]).install;
+            INSTALL_B = (perRev revB [ "b.sh" ]).install;
+            REV_A = revA;
+            REV_B = revB;
+            HOOK_A = (perRev revA [ "a.sh" ]).hook;
+            # A dirty entry at revA declaring b, and a third writer at revB declaring a.
+            INSTALL_A_DIRTY_B = (perRev revA [ "b.sh" ]).install;
+            INSTALL_B_DECLARES_A = (perRev revB [ "a.sh" ]).install;
           }
           ''
             rc=0

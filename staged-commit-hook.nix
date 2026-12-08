@@ -13,7 +13,7 @@
 # run in an EXPORT of the tree the commit records, and the shared checkout is only read.
 #
 # `{ pkgs, package, configFile, rev, chained ? [ ], wholeTree ? null, postCommit ? [ ], prePush ? [ ] }`
-#   -> `{ hook; install; postCommitHook; prePushHook; }`:
+#   -> `{ hook; slot; install; postCommitHook; prePushHook; }`:
 #   rev      the commit the devshell's flake was built from, or `null`. The writer touches the
 #            hooks of the repository under the cwd only when that repository holds `rev`, so a
 #            devshell entered from inside another repository writes nothing there (one stderr line
@@ -21,7 +21,10 @@
 #            default, so every caller states which it is.
 #   hook     the hook script, a store derivation. It names `package` and `configFile` by store
 #            path, so its closure holds both and one GC root on it keeps the hook runnable.
-#   install  the slot writer, run at devshell entry (stderr only).
+#   slot     what the shared pre-commit slot holds: no declaration, only a dispatch to the hook
+#            the committing worktree last installed (`slot` below).
+#   install  the slot writer, run at devshell entry (stderr only). It roots `hook` in this
+#            worktree's own git dir as well as in the common dir.
 #   chained  worktree-relative executables run BEFORE the export, in the real checkout with
 #            git's hook environment intact (so `GIT_INDEX_FILE` still names the recorded tree), and
 #            a non-zero exit refuses the commit. The declared home of a command a consumer used to
@@ -217,6 +220,23 @@ let
     ${getExe package} run --config ${configFile} --hook-stage pre-commit
   '';
 
+  # ★ THE SLOT HOLDS NO DECLARATION. Every linked worktree runs the one common-dir slot, so a slot
+  # that baked its writer's `chained` and `configFile` ran the LAST-ENTERED worktree's commands on
+  # every branch (den-hoag-hook-decl-per-revision-ccwc3). The writer also roots its hook in the
+  # entering worktree's OWN git dir (`gen-harness-pre-commit-worktree`; the main checkout's git dir
+  # is the common dir, hence a name apart from the common root), and the slot runs the committing
+  # worktree's own. That is the hook its last devshell entry built, from whatever tree it was
+  # entered with: keyed by the worktree, never by a sha another worktree can share. A worktree never
+  # entered runs the common-dir hook, the last one written, as before. It keeps `marker`, so an
+  # older writer still recognises and replaces it.
+  slot = pkgs.writeShellScript "gen-harness-pre-commit-slot" ''
+    ${marker} — dispatches to the hook the committing worktree installed.
+    set -uo pipefail
+    own=$(git rev-parse --absolute-git-dir)/gen-harness-pre-commit-worktree
+    if [ -x "$own" ]; then exec "$own" "$@"; fi
+    exec "$(git rev-parse --path-format=absolute --git-common-dir)/gen-harness-pre-commit" "$@"
+  '';
+
   install = pkgs.writeShellScript "gen-harness-install-commit-hook" ''
     set -euo pipefail
     export PATH=${
@@ -248,17 +268,19 @@ let
 
     # The hook's closure, `package` and `configFile` with it, stays alive while the checkout does.
     nix-store --add-root "$common_dir/gen-harness-pre-commit" --indirect --realise ${hook} >/dev/null
+    # One root per worktree, replaced on re-entry; it goes with the worktree's git dir.
+    nix-store --add-root "$(${git} rev-parse --absolute-git-dir)/gen-harness-pre-commit-worktree" --indirect --realise ${hook} >/dev/null
 
     # Written at the COMMON dir because worktrees share hooks: one slot serves every linked
     # worktree, which needs nothing materialised because the hook names its config by store path.
     # Via mktemp + `mv -f`, comparing first: a same-directory rename never truncates a file a
     # running interpreter is reading.
-    if ! cmp -s ${hook} "$slot"; then
+    if ! cmp -s ${slot} "$slot"; then
       if [ -e "$slot" ] && ! grep -qF ${escapeShellArg marker} "$slot"; then
         echo "gen-harness: NOT installing the commit hook: $slot was not written by gen-harness, so it is left in place. Move it aside and re-enter the devshell; a command it ran belongs in gen.ci.commitHook.chained."
       else
         tmp=$(mktemp "$hooks/.pre-commit.XXXXXX")
-        cat ${hook} > "$tmp"
+        cat ${slot} > "$tmp"
         chmod +x "$tmp"
         mv -f "$tmp" "$slot"
         echo "gen-harness: installed the staged-tree commit hook at $slot"
@@ -309,6 +331,7 @@ in
 {
   inherit
     hook
+    slot
     install
     postCommitHook
     prePushHook

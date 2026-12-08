@@ -1,6 +1,7 @@
 # The cells of `checks.staged-commit-hook` (`staged-commit-hook.nix`). Deterministic: no inotify and
 # no timing — the hooks THEMSELVES observe and write the checkout inside the commit's own window.
-# Env: HOOK, INSTALL, POST_HOOK and PUSH_HOOK (the shipped `stagedCommitHook` outputs, built with
+# Env: SLOT (the shared slot's dispatch), HOOK, INSTALL, POST_HOOK and PUSH_HOOK (the shipped
+# `stagedCommitHook` outputs, built with
 # one chained, two post-commit and one pre-push command), INSTALL_BARE (the writer of the same
 # construction with no post-commit or pre-push command declared), GUARD_INSTALL and GUARD_HOOK (the
 # same construction guarded by the flake revision GUARD_REV, nothing declared for the further slots).
@@ -16,8 +17,9 @@ bash=$(command -v bash)
 fail=0
 cell() { if [ "$2" = "$3" ]; then echo "PASS $1"; else echo "FAIL $1: got [$2] want [$3]"; fail=1; fi; }
 
-# nix-store is the daemon's; the sandbox has none. The stub records what the writer asked it to root.
-printf '#!%s\nprintf "%%s\\n" "$*" >> %s/nix-store.args\n' "$bash" "$work" > "$work/bin/nix-store"
+# nix-store is the daemon's; the sandbox has none. The stub records what the writer asked it to
+# root, and links the root as the real `--add-root --indirect` does.
+printf '#!%s\nprintf "%%s\\n" "$*" >> %s/nix-store.args\nln -sfn "$5" "$2"\n' "$bash" "$work" > "$work/bin/nix-store"
 chmod +x "$work/bin/nix-store"
 export PATH=$work/bin:$PATH
 
@@ -42,10 +44,11 @@ common=$(git rev-parse --path-format=absolute --git-common-dir)
 
 # ── the writer, into an empty slot ──
 "$INSTALL" > "$work/install.log" 2>&1
-cmp -s "$HOOK" .git/hooks/pre-commit && r=same || r=differs
-cell install-writes-the-hook "$r" same
+cmp -s "$SLOT" .git/hooks/pre-commit && r=same || r=differs
+cell install-writes-the-slot "$r:$(readlink "$common/gen-harness-pre-commit"):$(readlink "$common/gen-harness-pre-commit-worktree")" "same:$HOOK:$HOOK"
 cell install-gc-roots-the-hook "$(sed -n 1p "$work/nix-store.args")" "--add-root $common/gen-harness-pre-commit --indirect --realise $HOOK"
-cell install-gc-roots-the-slots "$(sed -n '2,3p' "$work/nix-store.args" | tr '\n' ' ')" "--add-root $common/gen-harness-post-commit --indirect --realise $POST_HOOK --add-root $common/gen-harness-pre-push --indirect --realise $PUSH_HOOK "
+cell install-gc-roots-the-worktree-hook "$(sed -n 2p "$work/nix-store.args")" "--add-root $common/gen-harness-pre-commit-worktree --indirect --realise $HOOK"
+cell install-gc-roots-the-slots "$(sed -n '3,4p' "$work/nix-store.args" | tr '\n' ' ')" "--add-root $common/gen-harness-post-commit --indirect --realise $POST_HOOK --add-root $common/gen-harness-pre-push --indirect --realise $PUSH_HOOK "
 cmp -s "$POST_HOOK" .git/hooks/post-commit && r=same || r=differs
 cell install-writes-post-commit "$r" same
 cmp -s "$PUSH_HOOK" .git/hooks/pre-push && r=same || r=differs
@@ -253,13 +256,65 @@ cell guard-foreign-roots-nothing "$(wc -l < "$work/nix-store.args")" "$nargs"
 cell guard-foreign-names-both "$(wc -c < "$work/guard1.out"):$(wc -l < "$work/guard1.log"):$(grep -cF "$alien does not hold this devshell's flake revision $GUARD_REV" "$work/guard1.log")" "0:1:1"
 # 12b. positive controls: the flake's own checkout, and a linked worktree of it, still install
 (cd "$own" && "$GUARD_INSTALL") > "$work/guard2.log" 2>&1
-cmp -s "$GUARD_HOOK" "$own/.git/hooks/pre-commit" && r=same || r=differs
-cell guard-own-checkout-installs "$r" same
+cmp -s "$SLOT" "$own/.git/hooks/pre-commit" && r=same || r=differs
+cell guard-own-checkout-installs "$r:$(readlink "$own/.git/gen-harness-pre-commit-worktree")" "same:$GUARD_HOOK"
 git -C "$own" worktree add -q --detach "$work/own-wt" HEAD
 rm -f "$own/.git/hooks/pre-commit"
 (cd "$work/own-wt" && "$GUARD_INSTALL") > "$work/guard3.log" 2>&1
-cmp -s "$GUARD_HOOK" "$own/.git/hooks/pre-commit" && r=same || r=differs
+cmp -s "$SLOT" "$own/.git/hooks/pre-commit" && r=same || r=differs
 cell guard-own-worktree-installs "$r" same
+# 13. the slot is shared and the declarations per worktree: two linked worktrees whose revisions
+# declare different chained commands, installed in either order, each commit running its own last
+# entry's (den-hoag-hook-decl-per-revision-ccwc3). Both commands are tracked in both revisions,
+# so the log, not presence, tells which ran. The fixture's commits are fixed (REV_A, REV_B).
+per=$work/per
+git init -q "$per"
+printf '#!/bin/sh\necho a >> "$ORACLE_WORK/per.log"\n' > "$per/a.sh"
+printf '#!/bin/sh\necho b >> "$ORACLE_WORK/per.log"\n' > "$per/b.sh"
+printf 'f\n' > "$per/f"
+chmod +x "$per/a.sh" "$per/b.sh"
+pc() { git -C "$per" add -A && GIT_AUTHOR_DATE=1970-01-01T00:00:00Z GIT_COMMITTER_DATE=1970-01-01T00:00:00Z git -C "$per" commit -qm "$1" --no-verify; }
+pc per-base
+git -C "$per" checkout -q -b a
+printf 'a\n' > "$per/ra"
+pc rev-a
+git -C "$per" checkout -q -b b main
+printf 'b\n' > "$per/rb"
+pc rev-b
+git -C "$per" checkout -q main
+cell per-worktree-fixture-revs "$(git -C "$per" rev-parse a b | tr '\n' ' ')" "$REV_A $REV_B "
+git -C "$per" worktree add -q "$work/per-a" a
+git -C "$per" worktree add -q "$work/per-b" b
+percommit() { : > "$work/per.log"; (cd "$work/per-$1" && echo "$2" >> f && git add f && git commit -qm "$2") > "$work/13-$1-$2.log" 2>&1; echo "$?:$(tr -d '\n' < "$work/per.log")"; }
+(cd "$work/per-a" && "$INSTALL_A") > "$work/13i1.log" 2>&1
+(cd "$work/per-b" && "$INSTALL_B") > "$work/13i2.log" 2>&1
+cell per-worktree-a-then-b "$(percommit a one) $(percommit b one)" "0:a 0:b"
+(cd "$work/per-b" && "$INSTALL_B") > "$work/13i3.log" 2>&1
+(cd "$work/per-a" && "$INSTALL_A") > "$work/13i4.log" 2>&1
+cell per-worktree-b-then-a "$(percommit a two) $(percommit b two)" "0:a 0:b"
+cell per-worktree-slot-holds-no-list "$(grep -cE '(a|b)\.sh' "$per/.git/hooks/pre-commit")" 0
+# 13b. two worktrees at ONE sha, one entered with an uncommitted declaration (b): the clean one
+# still runs its own entry (a). A hook keyed by HEAD's sha would hand it the dirty one's.
+git -C "$per" worktree add -q --detach "$work/per-s1" "$REV_A"
+git -C "$per" worktree add -q --detach "$work/per-s2" "$REV_A"
+(cd "$work/per-s1" && "$INSTALL_A") > "$work/13b1.log" 2>&1
+(cd "$work/per-s2" && "$INSTALL_A_DIRTY_B") > "$work/13b2.log" 2>&1
+cell same-sha-dirty-entry-stays-its-own "$(percommit s1 one) $(percommit s2 one)" "0:a 0:b"
+# 13c. a third writer elsewhere (another revision, declaring a) enters last: neither worktree at the
+# shared sha changes what it runs.
+(cd "$work/per-b" && "$INSTALL_B_DECLARES_A") > "$work/13c.log" 2>&1
+cell third-writer-changes-neither "$(percommit s1 two) $(percommit s2 two)" "0:a 0:b"
+# 14. compatibility: a slot an OLDER writer wrote (the whole hook, its list baked in) still gates a
+# commit, and this writer recognises and replaces it; the slot keeps the marker an older writer
+# looks for before it replaces a slot.
+tmp=$(mktemp "$per/.git/hooks/.pre-commit.XXXXXX")
+cat "$HOOK_A" > "$tmp"
+chmod +x "$tmp"
+mv -f "$tmp" "$per/.git/hooks/pre-commit"
+r=$(percommit b three)
+(cd "$work/per-b" && "$INSTALL_B") > "$work/14.log" 2>&1
+cmp -s "$SLOT" "$per/.git/hooks/pre-commit" && r="$r:same" || r="$r:differs"
+cell older-writer-slot-compatible "$r:$(grep -cF '# gen-harness: staged-tree commit hook' "$SLOT")" "0:a:same:1"
 cell no-export-leaked "$(find "$TMPDIR" -mindepth 1 -maxdepth 1 | wc -l)" 0
 if [ "$fail" != 0 ]; then
   for f in "$work"/*.log; do echo "── $f"; cat "$f"; done
