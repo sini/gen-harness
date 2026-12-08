@@ -225,10 +225,13 @@ let
   # every branch (den-hoag-hook-decl-per-revision-ccwc3). The writer also roots its hook in the
   # entering worktree's OWN git dir (`gen-harness-pre-commit-worktree`; the main checkout's git dir
   # is the common dir, hence a name apart from the common root), and the slot runs the committing
-  # worktree's own. That is the hook its last devshell entry built, from whatever tree it was
-  # entered with: keyed by the worktree, never by a sha another worktree can share. A worktree never
-  # entered runs the common-dir hook, the last one written, as before. It keeps `marker`, so an
-  # older writer still recognises and replaces it.
+  # worktree's own. That is the hook its last devshell entry BY THIS CONSTRUCTION built, from
+  # whatever tree it was entered with: keyed by the worktree, never by a sha another worktree can
+  # share. A worktree never entered runs the common-dir hook, the last one written, as before. It
+  # keeps `marker`, so an older writer still recognises and replaces it. An entry by an older writer
+  # bakes the slot and leaves the worktree's own root, so once a newer writer re-installs this slot,
+  # that worktree runs its last entry by this construction until it re-enters; this ends once every
+  # live pin carries this writer.
   slot = pkgs.writeShellScript "gen-harness-pre-commit-slot" ''
     ${marker} — dispatches to the hook the committing worktree installed.
     set -uo pipefail
