@@ -13,7 +13,7 @@
   perSystem =
     { pkgs, ... }:
     let
-      cells = 55;
+      cells = 58;
       witness = pkgs.writeShellScript "witness" ''
         sha256sum "$ORACLE_REPO/u.txt" | cut -c1-64 > "$ORACLE_WORK/in-window.sha"
         if [ -s "$ORACLE_WORK/target" ]; then echo late >> "$ORACLE_REPO/$(cat "$ORACLE_WORK/target")"; fi
@@ -58,6 +58,8 @@
       # the oracle's `per` fixture makes on branches `a` and `b`.
       revA = "87b885812271b55d9a40a36f1f7a74d780e5eb02";
       revB = "005947d9cc224b242ca68a7dae3e76c0bf868354";
+      # Their parent, `main` in the main checkout.
+      revBase = "6ad21aba049b604608903c6503415972bf4f113e";
       perRev =
         rev: chained:
         inputs.gen-harness.lib.stagedCommitHook {
@@ -96,6 +98,13 @@
             # A dirty entry at revA declaring b, and a third writer at revB declaring a.
             INSTALL_A_DIRTY_B = (perRev revA [ "b.sh" ]).install;
             INSTALL_B_DECLARES_A = (perRev revB [ "a.sh" ]).install;
+            # A second dirty entry at revA, declaring both; and a clean entry at the main checkout.
+            INSTALL_A_DIRTY_AB =
+              (perRev revA [
+                "a.sh"
+                "b.sh"
+              ]).install;
+            INSTALL_BASE_A = (perRev revBase [ "a.sh" ]).install;
           }
           ''
             rc=0

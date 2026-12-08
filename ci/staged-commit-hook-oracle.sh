@@ -304,6 +304,23 @@ cell same-sha-dirty-entry-stays-its-own "$(percommit s1 one) $(percommit s2 one)
 # shared sha changes what it runs.
 (cd "$work/per-b" && "$INSTALL_B_DECLARES_A") > "$work/13c.log" 2>&1
 cell third-writer-changes-neither "$(percommit s1 two) $(percommit s2 two)" "0:a 0:b"
+# 13d. two worktrees at ONE sha, BOTH entered dirty with different declarations, in either order:
+# neither can affect the other.
+git -C "$per" worktree add -q --detach "$work/per-d1" "$REV_A"
+git -C "$per" worktree add -q --detach "$work/per-d2" "$REV_A"
+(cd "$work/per-d1" && "$INSTALL_A_DIRTY_B") > "$work/13d1.log" 2>&1
+(cd "$work/per-d2" && "$INSTALL_A_DIRTY_AB") > "$work/13d2.log" 2>&1
+cell two-dirty-same-sha-d1-then-d2 "$(percommit d1 one) $(percommit d2 one)" "0:b 0:ab"
+(cd "$work/per-d2" && "$INSTALL_A_DIRTY_AB") > "$work/13d3.log" 2>&1
+(cd "$work/per-d1" && "$INSTALL_A_DIRTY_B") > "$work/13d4.log" 2>&1
+cell two-dirty-same-sha-d2-then-d1 "$(percommit d1 two) $(percommit d2 two)" "0:b 0:ab"
+# 13e. a normal CLEAN entry in the MAIN checkout, whose git dir is the common dir: it runs its own
+# entry even after a linked worktree enters later and rewrites the common-dir hook.
+(cd "$per" && "$INSTALL_BASE_A") > "$work/13e1.log" 2>&1
+(cd "$work/per-b" && "$INSTALL_B") > "$work/13e2.log" 2>&1
+: > "$work/per.log"
+(cd "$per" && echo clean >> f && git add f && git commit -qm clean) > "$work/13e3.log" 2>&1
+cell clean-entry-main-checkout-runs-its-own "$?:$(tr -d '\n' < "$work/per.log") $(percommit b clean)" "0:a 0:b"
 # 14. compatibility: a slot an OLDER writer wrote (the whole hook, its list baked in) still gates a
 # commit, and this writer recognises and replaces it; the slot keeps the marker an older writer
 # looks for before it replaces a slot.
