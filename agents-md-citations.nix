@@ -68,6 +68,9 @@
 #     `flakeModule.nix:560:common_dir` cited, 16 lines inserted above `flakeModule.nix:544` put a
 #     different `common_dir` line at 560 and the span stayed GREEN, while 15 lines reds it. The
 #     row cited the `mv -f`, and `mv` would have caught both.
+#     `anchorAtBinder` (opt-in, below) closes this and the MOVED RANGE — a binding shifted while
+#     the old first line still mentions its name — by requiring line N to BIND the anchor. It is
+#     opt-in because it reds every use-site anchor, a citation of a location this form admits.
 #   · NO LEXICAL CONTEXT. A whole-identifier occurrence in a COMMENT or a STRING satisfies it, and
 #     so does a Nix KEYWORD (`inherit`), which carries almost no content.
 # So choose the token the row is ABOUT, and the rarer the better. The only claim this makes: an
@@ -105,6 +108,12 @@
   # for a region. There is no fourth value and no silent arm: a declaration the tree contradicts
   # is refused in every direction.
   sheet ? "owed",
+  # OPT-IN: an anchored coordinate `path.nix:N[-M]:ident` resolves only when line N BINDS ident
+  # (`binds` in the classifier), not merely mentions it. This closes the MULTIPLICITY and moved-range
+  # false greens stated above, at the price of every use-site anchor: one cited as a location rather
+  # than a definition reds. Default false, today's occurrence predicate, because live sheets cite
+  # use sites in this form.
+  anchorAtBinder ? false,
 }:
 let
   # The classifier lives in its own store path rather than a heredoc inside the builder: a heredoc
@@ -300,22 +309,24 @@ let
       if (kind == "acoord") {
         split(arg, q, SUBSEP); n = linecount(f)
         if (q[2] + 0 > n) return "file-has-" n "-lines"
-        return online(f, q[1] + 0, q[3]) ? "ok" : ("anchor-not-on-line" anchorlines(f, q[3]))
+        if (BINDER) return online(f, q[1] + 0, q[3]) ? "ok" : ("binder-not-on-line" anchorlines(f, q[3]))
+      return online(f, q[1] + 0, q[3]) ? "ok" : ("anchor-not-on-line" anchorlines(f, q[3]))
       }
       return hasname(f, arg) ? "ok" : "no-such-binding"
     }
 
     function online(f, ln, nm,   p, l, k, got) {
       p = ROOT "/" f; k = 0; got = 0
-      while ((getline l < p) > 0) if (++k == ln) { got = wholeword(l, nm); break }
+      while ((getline l < p) > 0) if (++k == ln) { got = BINDER ? binds(l, nm) : wholeword(l, nm); break }
       close(p)
       return got
     }
 
-    # The repair hint: every line the anchor now sits on, or that it sits on none.
+    # The repair hint: every line the anchor now sits on (under BINDER, every line binding it), or
+    # that it sits on none.
     function anchorlines(f, nm,   p, l, k, out) {
       p = ROOT "/" f; k = 0; out = ""
-      while ((getline l < p) > 0) { k++; if (wholeword(l, nm)) out = out (out == "" ? ":" : ",") k }
+      while ((getline l < p) > 0) { k++; if (BINDER ? binds(l, nm) : wholeword(l, nm)) out = out (out == "" ? ":" : ",") k }
       close(p)
       return (out == "" ? ";anchor-absent" : ";anchor-at" out)
     }
@@ -678,6 +689,7 @@ else
 
       awk -v ROOT="$root" -v NAME="${name}" -v SHEET="$sheet" \
           -v FILELIST="$TMPDIR/files" -v NIXLIST="$TMPDIR/nix" \
+          -v BINDER=${if anchorAtBinder then "1" else "0"} \
           -f ${classify} < /dev/null || exit 1
 
       touch $out
