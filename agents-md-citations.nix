@@ -58,8 +58,9 @@
 # ★ A NAME CITATION `path.nix:name` CLAIMS A DEFINITION, NOT AN OCCURRENCE: it resolves only on a
 # line where the name stands in a BINDER position, so a mention in prose, a use site or a builtin
 # does not resolve it. The binder forms, the fail-closed forms and the fail-open residual are stated
-# at `binds` in the classifier. A use site is cited as the anchored coordinate above, which stays an
-# occurrence check because it claims a location, not a definition.
+# at `binds` in the classifier. By default (`anchorAtBinder = false`) a use site is cited as the
+# anchored coordinate above, which stays an occurrence check because it claims a location, not a
+# definition; under `anchorAtBinder = true` the anchored coordinate is a binder check too.
 #
 # ★ WHAT THE ANCHOR DOES NOT BUY, stated so no reader over-reads a green. The predicate is
 # "this identifier is on that line", so it is exactly as strong as the anchor is rare:
@@ -68,9 +69,11 @@
 #     `flakeModule.nix:560:common_dir` cited, 16 lines inserted above `flakeModule.nix:544` put a
 #     different `common_dir` line at 560 and the span stayed GREEN, while 15 lines reds it. The
 #     row cited the `mv -f`, and `mv` would have caught both.
-#     `anchorAtBinder` (opt-in, below) closes this and the MOVED RANGE — a binding shifted while
-#     the old first line still mentions its name — by requiring line N to BIND the anchor. It is
-#     opt-in because it reds every use-site anchor, a citation of a location this form admits.
+#     `anchorAtBinder` (opt-in, below) NARROWS this and the MOVED RANGE — a binding shifted while
+#     the old first line still mentions its name — from every occurrence to binders, by requiring
+#     line N to BIND the anchor. It does not close it: a name bound on several lines (`a.x = 1;`
+#     and `b.x = 2;`) still false-greens a move that lands its OTHER binder on N. It is opt-in
+#     because it reds every use-site anchor, a citation of a location this form admits.
 #   · NO LEXICAL CONTEXT. A whole-identifier occurrence in a COMMENT or a STRING satisfies it, and
 #     so does a Nix KEYWORD (`inherit`), which carries almost no content.
 # So choose the token the row is ABOUT, and the rarer the better. The only claim this makes: an
@@ -109,10 +112,12 @@
   # is refused in every direction.
   sheet ? "owed",
   # OPT-IN: an anchored coordinate `path.nix:N[-M]:ident` resolves only when line N BINDS ident
-  # (`binds` in the classifier), not merely mentions it. This closes the MULTIPLICITY and moved-range
-  # false greens stated above, at the price of every use-site anchor: one cited as a location rather
-  # than a definition reds. Default false, today's occurrence predicate, because live sheets cite
-  # use sites in this form.
+  # (`binds` in the classifier), not merely mentions it. This narrows the MULTIPLICITY and
+  # moved-range false greens stated above to a second binder of the same name, at the price of every
+  # use-site anchor: one cited as a location rather than a definition reds. Default false, today's
+  # occurrence predicate, because live sheets cite use sites in this form. TRANSITIONAL: the flag is
+  # removed when the default flips, which waits on the members re-anchoring their use-site rows or
+  # on a separate use-site citation form.
   anchorAtBinder ? false,
 }:
 let
@@ -171,10 +176,12 @@ let
     # file resolves, not necessarily the one the row means. This is the "occurs somewhere" class,
     # narrowed from every word to binder-shaped text; it is not closed.
     #
-    # ★ THE ANCHORED COORDINATE DOES NOT USE THIS. `path.nix:N:ident` claims a LOCATION — ident is
-    # on line N — and a use site or a builtin is a legitimate anchor there. The two forms share the
-    # boundary and differ in the site predicate because they make different claims; the anchored
-    # form is not a stricter spelling of the name form. A USE SITE is cited in the anchored form.
+    # ★ BY DEFAULT (`anchorAtBinder = false`) THE ANCHORED COORDINATE DOES NOT USE THIS.
+    # `path.nix:N:ident` claims a LOCATION — ident is on line N — and a use site or a builtin is a
+    # legitimate anchor there. The two forms share the boundary and differ in the site predicate
+    # because they make different claims; by default the anchored form is not a stricter spelling of
+    # the name form, and a USE SITE is cited in the anchored form. Under `anchorAtBinder = true` it
+    # does use this: line N must bind ident.
     function binds(l, nm,   o, k, before, rest, t) {
       if (l ~ /^[ \t]*inherit[ \t(]/ && index(l, ";") > 0) {
         t = l
@@ -310,7 +317,7 @@ let
         split(arg, q, SUBSEP); n = linecount(f)
         if (q[2] + 0 > n) return "file-has-" n "-lines"
         if (BINDER) return online(f, q[1] + 0, q[3]) ? "ok" : ("binder-not-on-line" anchorlines(f, q[3]))
-      return online(f, q[1] + 0, q[3]) ? "ok" : ("anchor-not-on-line" anchorlines(f, q[3]))
+        return online(f, q[1] + 0, q[3]) ? "ok" : ("anchor-not-on-line" anchorlines(f, q[3]))
       }
       return hasname(f, arg) ? "ok" : "no-such-binding"
     }
