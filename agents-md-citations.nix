@@ -4,6 +4,10 @@
 # vocabulary must resolve against this repository's own tree. Everything outside the declaration
 # is prose and is not this check's business.
 #
+# THE REGION is the lines between `<!-- gen-citations:begin -->` and `<!-- gen-citations:end -->`,
+# and it must be a whole ATX section. A citation anywhere else in the sheet, its scope, exports and
+# entry-point tables included, is NOT checked: it can drift and this check stays green.
+#
 # WHY. A capability sheet is trusted because it is code-derived, and nothing holds it there: a row
 # is a measurement pinned at a rev, and when the code moves nothing re-reads it. The half that
 # HIDES the falsity is the citation, not the prose — a reader who follows a drifted coordinate

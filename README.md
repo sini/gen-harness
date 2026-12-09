@@ -60,7 +60,12 @@ check then holds the tree to that declaration and refuses a sheet present beside
 consumer that declares nothing owes a sheet and is refused without one. A consumer whose root
 `AGENTS.md` is agent instructions rather than a capability sheet declares
 `{ gen.ci.agentsMd.sheet = "instructions"; }`: the file must be present and non-empty, and no
-citation region is read from it.
+citation region is read from it. An owed sheet is checked only inside its declared region, the
+lines between `<!-- gen-citations:begin -->` and `<!-- gen-citations:end -->`, which must be a whole
+section. A citation outside that region is not checked, so it can go stale with the check still
+green. The scope is deliberate: over a whole sheet, sentences that truthfully name absent things
+(a deleted probe, a former spelling) look exactly like stale citations, and reading the whole
+sheet was measured at 43-57% false reds.
 
 `checks.root-surface` holds a repository's root `default.nix` the same way. By default it is owed:
 the root is applied at its own declared point (`import <root> { }`, or the root itself when it is a
