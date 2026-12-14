@@ -1,34 +1,40 @@
 # `memoryCap` — runs a command under the host's memory cap, for the commit hook's nix-unit runners
-# and consumer hooks (den-hoag-a4rdd, den-hoag-9zhlo). A git commit is not a command an author thinks
-# of as an evaluation, so it is the one evaluation no caller wraps: the cap is held HERE, by
-# construction, rather than by every author remembering to run `git commit` under `systemd-run`.
+# and consumer hooks. A git commit is not a command an author thinks of as an evaluation, so it is
+# the one evaluation no caller wraps: the cap is held HERE, by construction, rather than by every
+# author remembering to run `git commit` under `systemd-run`.
 #
 # `{ pkgs, name, memoryMax ? "12G", swapMax ? "2G" }` -> a script: `memory-cap <cmd> [args…]`.
 #
-# Option 1 (ancestor-aware + standalone fallback + fail-closed):
-#   Darwin (K4)                      keeps the owner-ruled exec omission (nix-config 4f102971,
-#                                    2026-11-16; a4rdd spec §2): no cap, no substitute, execs as is.
+# Ancestor-aware + standalone fallback + fail-closed:
+#   Darwin                           keeps the silent exec omission (nix-config 4f102971): no cap,
+#                                    no substitute, execs as is.
 #   Linux, verified capped ancestor  reads `/proc/self/cgroup` (unified hierarchy `0::`) mapped
 #                                    through `/proc/self/mountinfo` (`cgroup2` mount root + point)
 #                                    and walks the inclusive ancestor chain up to the mount point.
 #                                    Reuses containment in place ONLY when the chain proves BOTH a
 #                                    finite effective `memory.max <= memoryMax` AND a finite
-#                                    effective `memory.swap.max <= swapMax` (K5). Preserves the
-#                                    outer scope's aggregate budget and opens zero inner scopes.
+#                                    effective `memory.swap.max <= swapMax`. Preserves the outer
+#                                    scope's aggregate budget and opens zero inner scopes.
 #   Linux, standalone scope          when no capped ancestor is verified, probes `systemd-run` with
 #                                    the run's full flag set (`--expand-environment=no`, `MemoryMax`,
 #                                    `MemorySwapMax`) and launches the payload in a standalone scope
 #                                    through `inScope`, which re-verifies cgroup v2 containment from
-#                                    INSIDE the launched scope before exec'ing `<cmd>` (K1).
+#                                    INSIDE the launched scope before exec'ing `<cmd>`.
 #   Linux, unverifiable (fail-closed) any missing `systemd-run`, failed probe, failed in-scope
 #                                    containment check, or invalid `memoryMax`/`swapMax` refuses
 #                                    with rc 125, the exact stderr line
 #                                    `gen-harness: memory cap unavailable; refusing to run command`,
 #                                    and a second stderr line naming the cause. No uncapped fallback.
 #
-# Size parsing (K6/P4): systemd's base-1024 byte suffixes (`B`, `K`, `M`, `G`, `T`, `P`, `E`) or raw
-# integer bytes (`memoryMax` > 0; `swapMax` >= 0). Zero caller-asserted containment seams (K2): no
-# environment variable, CLI argument, or PATH override may assert or skip containment verification.
+# Size parsing: a strict fail-closed subset of systemd's size grammar — integer with base-1024 byte
+# suffix (`B`, `K`, `M`, `G`, `T`, `P`, `E`) or raw integer bytes (`memoryMax` > 0; `swapMax` >= 0);
+# fractions (`1.5G`), whitespace, percentages (`50%`), `infinity`, and `15E` refuse.
+#
+# Containment verification: no environment variable or CLI argument may assert containment under
+# honest failures — the wrapper verifies cgroup v2 limits directly from `/proc/self/cgroup` and
+# `/proc/self/mountinfo` and refuses with rc 125 on every honest-failure case. The launcher
+# (`systemd-run`) and shell environment are trusted against deliberate forgery (deliberate forgery
+# of `PATH` `systemd-run` or `BASH_ENV` is outside the honest-user contract).
 #
 # Once containment is established, payload arguments and exit status are preserved; a kill at the
 # cap (exit 137) is named on stderr and returned unchanged.
@@ -43,8 +49,8 @@ let
   memArg = lib.escapeShellArg memoryMax;
   swapArg = lib.escapeShellArg swapMax;
 
-  # Pure-bash cgroup v2 verification and systemd size parser shared by both the outer wrapper and
-  # the in-scope verifier. Uses zero external binaries on PATH and reads zero env/arg seams (K2).
+  # Pure-bash cgroup v2 verification and size parser shared by both the outer wrapper and the
+  # in-scope verifier. Uses zero external binaries on PATH and reads no env/arg containment flags.
   commonLib = ''
     refuse() {
       printf 'gen-harness: memory cap unavailable; refusing to run command\n' >&2
@@ -64,10 +70,10 @@ let
       [[ "$a" < "$b" || "$a" == "$b" ]]
     }
 
-    # Parses systemd base-1024 memory strings (`B`, `K`, `M`, `G`, `T`, `P`, `E` or raw integer
-    # bytes) into PARSED_BYTES. Matches systemd's own MemoryMax/MemorySwapMax grammar (e.g. `7Mi`
-    # and `infinity` are rejected). `allow_zero=0` requires > 0 (MemoryMax); `allow_zero=1` allows 0
-    # (MemorySwapMax).
+    # Parses a strict fail-closed subset of systemd's size grammar: integer with `B`, `K`, `M`,
+    # `G`, `T`, `P`, `E` (base-1024) or raw integer bytes into PARSED_BYTES. Fractions (`1.5G`),
+    # whitespace, percentages (`50%`), `infinity`, `15E`, and non-systemd suffixes (e.g. `7Mi`)
+    # refuse. `allow_zero=0` requires > 0 (MemoryMax); `allow_zero=1` allows 0 (MemorySwapMax).
     parse_bytes() {
       local LC_ALL=C s=$1 allow_zero=$2 num unit mult max_n
       [ -n "$s" ] || return 1
@@ -192,7 +198,7 @@ let
     }
   '';
 
-  # Executed INSIDE the launched standalone scope by `systemd-run` (K1). Unconditionally verifies
+  # Executed INSIDE the launched standalone scope by `systemd-run`. Unconditionally verifies
   # cgroup v2 containment before exec'ing the payload, so a non-moving launcher or unenforced cap
   # refuses with rc 125 instead of running the payload uncapped.
   inScope = pkgs.writeShellScript "${name}-memory-cap-inscope" ''
@@ -209,7 +215,7 @@ let
 in
 if pkgs.stdenv.hostPlatform.isDarwin then
   (pkgs.writeShellScript "${name}-memory-cap" ''
-    # Darwin keeps the owner-ruled exec omission (nix-config 4f102971; a4rdd spec §2).
+    # Darwin keeps the silent exec omission (nix-config 4f102971).
     exec "$@"
   '').overrideAttrs
     (_: {

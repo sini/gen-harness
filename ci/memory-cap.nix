@@ -1,19 +1,19 @@
-# The commit hook's memory cap (`../memory-cap.nix`, den-hoag-a4rdd, den-hoag-9zhlo) as a sandboxed
-# flake CHECK (the CI-gating half; live cgroup v2 placement and whole-hook cells live on the host
-# witness plane in `./memory-cap-host.nix`, K3):
-#   - K1: a non-moving launcher stub (the pre-9zhlo stub shape) is caught by the in-scope verifier
-#     and refused with rc 125, exact refusal line, cause line, and zero payload execution.
-#   - K2: the status-plumbing stub explicitly verifies `$1 == ${cap.inScope}` and steps over it so
-#     the retained status and argument-preservation cells measure plumbing, not containment, with
-#     ZERO env/arg/PATH containment seams in `memory-cap.nix` itself (verified by forged-env + fake
-#     `uname` negative control).
-#   - K3: the host witness program (`./memory-cap-host.nix`) reports a declared, counted NOT-RUN
-#     outcome (0/14 passed, 14/14 NOT-RUN) in the sandbox (no user manager), never a fake pass, and
-#     exits 77 under `--require-host`.
-#   - K4: Darwin (`hostPlatform.isDarwin = true`) keeps the owner-ruled exec omission
-#     (nix-config 4f102971; a4rdd spec §2) without failing closed.
-#   - K5/K6/P4: invalid/unparseable `memoryMax` (`7Mi`, `0`, `infinity`) and `swapMax` (`max`) fail
-#     closed with rc 125; valid `7168K` + `0` swap pass through to `systemd-run`.
+# The commit hook's memory cap (`../memory-cap.nix`) as a sandboxed flake CHECK (the CI-gating
+# half; live cgroup v2 placement and whole-hook cells live on the host witness plane in
+# `./memory-cap-host.nix`):
+#   - Non-moving launcher stub: caught by the in-scope verifier and refused with rc 125, exact
+#     refusal line, cause line, and zero payload execution.
+#   - Status-plumbing stub: explicitly verifies `$1 == ${cap.inScope}` and steps over it so the
+#     retained status and argument-preservation cells measure plumbing, not containment, with no
+#     caller-asserted env/arg containment flags in `memory-cap.nix` itself (verified by forged-env +
+#     fake `uname` negative control).
+#   - Host witness plane (`./memory-cap-host.nix`): reports a declared, counted NOT-RUN outcome
+#     (0/15 passed, 15/15 NOT-RUN) in the sandbox (no user manager), never a fake pass, and exits 77
+#     under `--require-host`.
+#   - Darwin (`hostPlatform.isDarwin = true`): keeps the silent exec omission (nix-config 4f102971)
+#     without failing closed.
+#   - Size parsing: invalid/unparseable `memoryMax` (`7Mi`, `0`, `infinity`) and `swapMax` (`max`)
+#     fail closed with rc 125; valid `7168K` + `0` swap pass through to `systemd-run`.
 #   - Wiring & published surface: `hooks.{ci,ci-error}.entry` each exec `${hookCap}`, and
 #     `lib.memoryCap` equals the internal import.
 # The cell count is held with equality.
@@ -60,7 +60,7 @@
         memoryMax = "7M";
         swapMax = "max";
       };
-      # K4: exercise the Darwin branch on Linux by setting `hostPlatform.isDarwin = true` while
+      # Exercise the Darwin branch on Linux by setting `hostPlatform.isDarwin = true` while
       # keeping Linux `pkgs.writeShellScript` so the resulting script runs in this sandbox.
       darwinCap = import ../memory-cap.nix {
         pkgs = pkgs // {
@@ -100,9 +100,9 @@
         run() { run_cap ${cap} "$@"; }
         mkdir stub-lie stub-status stub-postfail stub-fail stub-old stub-forge
 
-        # K1: Non-moving launcher (exact pre-9zhlo stub shape): accepts probe, shifts past `--`,
-        # runs the given argv in place WITHOUT moving to a capped cgroup. The in-scope guard must
-        # catch this and refuse with rc 125 without running the payload.
+        # Non-moving launcher stub: accepts probe, shifts past `--`, runs the given argv in place
+        # WITHOUT moving to a capped cgroup. The in-scope guard must catch this and refuse with
+        # rc 125 without running the payload.
         cat > stub-lie/systemd-run <<EOF
         #!$bash
         if [ "\$*" = "--user --scope -q --expand-environment=no -p MemoryMax=7M -p MemorySwapMax=3M true" ]; then exit 0; fi
@@ -111,9 +111,9 @@
         exec "\$@"
         EOF
 
-        # K2: Status-plumbing stub: records probe vs launch counts, verifies the exact `inScope`
-        # guard path follows `--`, and explicitly steps over `inScope` so status/arg cells test
-        # plumbing without any containment seam in `memory-cap.nix`.
+        # Status-plumbing stub: records probe vs launch counts, verifies the exact `inScope` guard
+        # path follows `--`, and explicitly steps over `inScope` so status/arg cells test plumbing
+        # without any caller-asserted containment flags in `memory-cap.nix`.
         cat > stub-status/systemd-run <<EOF
         #!$bash
         case " \$* " in
@@ -169,7 +169,7 @@
         exit 1
         EOF
 
-        # K2 forged-PATH control: fake `uname` claiming Darwin alongside `stub-lie`.
+        # Forged-PATH control: fake `uname` claiming Darwin alongside `stub-lie`.
         printf '#!%s\necho Darwin\n' "$bash" > stub-forge/uname
         cp stub-lie/systemd-run stub-forge/systemd-run
 
@@ -177,7 +177,7 @@
           stub-fail/systemd-run stub-old/systemd-run stub-forge/uname stub-forge/systemd-run
 
         {
-          # --- K1: non-moving launcher refuses (1..4) ---
+          # --- Non-moving launcher refuses (1..4) ---
           rm -f marker
           PATH=$PWD/stub-lie:$PATH run "$bash" -c 'echo ran > marker; exit 3'
           cell lie-refuses-125 "$rc" 125
@@ -188,7 +188,7 @@
           [ ! -e marker ] && m=absent || m=ran
           cell lie-no-payload-marker "$m" absent
 
-          # --- K2: retained status & argument preservation via status-plumbing stub (5..14) ---
+          # --- Retained status & argument preservation via status-plumbing stub (5..14) ---
           : > counts
           PATH=$PWD/stub-status:$PATH run true;                      cell stub-green "$rc" 0
           PATH=$PWD/stub-status:$PATH run false;                     cell stub-red "$rc" 1
@@ -244,7 +244,7 @@
           [ ! -e marker ] && m=absent || m=ran
           cell nopath-no-payload-marker "$m" absent
 
-          # --- K5/K6/P4: size parsing fails closed on invalid values; accepts valid K + 0 swap (27..31) ---
+          # --- Size parsing fails closed on invalid values; accepts valid K + 0 swap (27..31) ---
           rm -f marker; : > counts
           PATH=$PWD/stub-status:$PATH run_cap ${badMemUnit} "$bash" -c 'echo ran > marker'
           grep -Fxq "$refusal" err && r=exact || r=wrong
@@ -272,7 +272,7 @@
           PATH=$PWD/stub-status:$PATH run_cap ${capZeroSwap} true
           cell valid-kib-and-zero-swap "$rc $(cat stub.args)" "0 --user --scope -q --expand-environment=no -p MemoryMax=7168K -p MemorySwapMax=0 -- ${capZeroSwap.inScope} true"
 
-          # --- K2: forged env vars + fake uname=Darwin cannot bypass Linux fail-closed (32) ---
+          # --- Forged env vars + fake uname=Darwin cannot bypass Linux fail-closed (32) ---
           rm -f marker
           GEN_MEMORY_CAP_INHERITED=1 GEN_MEMORY_CAP_SKIP=1 INSCOPE=0 CAP_BYTES=999999999999 CGROUP_ROOT=/tmp/fake \
             PATH=$PWD/stub-forge:$PATH run "$bash" -c 'echo ran > marker; exit 0'
@@ -280,7 +280,7 @@
           [ ! -e marker ] && m=absent || m=ran
           cell forged-env-and-uname-refuses-125 "$rc $r $m" "125 exact absent"
 
-          # --- K4: Darwin keeps owner-ruled exec omission (33..34) ---
+          # --- Darwin keeps silent exec omission (33..34) ---
           run_cap ${darwinCap} "$bash" -c 'printf "%s|%s" "$1" "$2"; exit 3' _ 'a b' '${"$"}{HOME}'
           [ ! -s err ] && se=empty || se=nonempty
           cell darwin-runs-payload "$rc $(cat out) $se" '3 a b|${"$"}{HOME} empty'
@@ -288,17 +288,17 @@
           [ ! -s err ] && se=empty || se=nonempty
           cell darwin-green "$rc $se" "0 empty"
 
-          # --- K3: host witness plane reports declared, counted NOT-RUN in sandbox (35..36) ---
+          # --- Host witness plane reports declared, counted NOT-RUN in sandbox (35..36) ---
           hrc=0
           ${memoryCapHost}/bin/memory-cap-host-cells > host.out 2> host.err || hrc=$?
           nr=$(grep -c '^NOT-RUN ' host.out || true)
           ps=$(grep -c '^PASS ' host.out || true)
-          grep -Fq 'memory-cap-host: 0/14 passed, 0/14 failed, 14/14 NOT-RUN' host.out && hs=exact || hs=wrong
-          cell host-witness-sandbox-not-run "$hrc $nr $ps $hs" "0 14 0 exact"
+          grep -Fq 'memory-cap-host: 0/15 passed, 0/15 failed, 15/15 NOT-RUN' host.out && hs=exact || hs=wrong
+          cell host-witness-sandbox-not-run "$hrc $nr $ps $hs" "0 15 0 exact"
 
           hrc2=0
           ${memoryCapHost}/bin/memory-cap-host-cells --require-host > host2.out 2> host2.err || hrc2=$?
-          grep -Fq 'memory-cap-host: 0/14 passed, 0/14 failed, 14/14 NOT-RUN' host2.out && hs2=exact || hs2=wrong
+          grep -Fq 'memory-cap-host: 0/15 passed, 0/15 failed, 15/15 NOT-RUN' host2.out && hs2=exact || hs2=wrong
           cell host-witness-require-host-refuses "$hrc2 $hs2" "77 exact"
 
           # --- Wiring & published binding (37..39) ---

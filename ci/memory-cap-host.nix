@@ -1,15 +1,16 @@
-# Host witness plane for `memory-cap.nix` (den-hoag-9zhlo K3).
+# Host witness plane for `memory-cap.nix`.
 #
-# Real cgroup v2 placement, ancestor inheritance, swap enforcement (K5), +1-page boundary
-# discrimination (K6/P4), standalone scope creation, K1 non-moving launcher on host, and the whole
-# qualifying staged-commit hook require a live Linux systemd user manager with cgroup v2 memory and
-# swap delegation — which the Nix build sandbox does not provide and CI runners may lack.
+# Real cgroup v2 placement, ancestor inheritance, swap enforcement, +1-page boundary
+# discrimination, standalone scope creation, non-moving launcher refusal on host, inherited-arm
+# status and argument preservation, and the whole qualifying staged-commit hook require a live
+# Linux systemd user manager with cgroup v2 memory and swap delegation — which the Nix build
+# sandbox does not provide and CI runners may lack.
 #
 # Runs in `apps.<system>.tests-process` and standalone as `apps.<system>.memory-cap-host`:
-#   - Host prerequisites present: executes all 14 inert cells (zero Nix payloads, zero evaluators in
-#     runtime closure) and requires 14/14 PASS.
-#   - Host prerequisites absent: enumerates all 14 cells as `NOT-RUN <cell>: <reason>` and prints
-#     `memory-cap-host: 0/14 passed, 0/14 failed, 14/14 NOT-RUN (<reason>)` — never a fake pass.
+#   - Host prerequisites present: executes all 15 inert cells (zero Nix payloads, zero evaluators in
+#     runtime closure) and requires 15/15 PASS.
+#   - Host prerequisites absent: enumerates all 15 cells as `NOT-RUN <cell>: <reason>` and prints
+#     `memory-cap-host: 0/15 passed, 0/15 failed, 15/15 NOT-RUN (<reason>)` — never a fake pass.
 #     Exits 0 by default (declared, counted not-run in CI), or exits 77 under `--require-host` (for
 #     host-witness gates where live containment evidence is mandatory).
 {
@@ -42,6 +43,30 @@ let
     plane=$1
     cg=$(${pkgs.gawk}/bin/awk -F: '$1=="0" && $2=="" {print $3; exit}' /proc/self/cgroup)
     printf 'plane=%s cg=%s\n' "$plane" "$cg" >> "$HOST_MARKER_LOG"
+  '';
+  dumpArgv = pkgs.writeShellScript "host-dump-argv" ''
+    printf 'argc=%d' "$#"
+    for a in "$@"; do
+      printf '<%s>' "$a"
+    done
+    printf '\n'
+  '';
+  inhStatusDriver = pkgs.writeShellScript "host-inh-status-driver" ''
+    set -uo pipefail
+    rec_dir=$1
+    err_file=$2
+    outer=$(${pkgs.gawk}/bin/awk -F: '$1=="0" && $2=="" {print $3; exit}' /proc/self/cgroup)
+    echo "outer=$outer"
+    export PATH="$rec_dir:$PATH"
+    r0=0; ${hookCap} true || r0=$?
+    r3=0; ${hookCap} ${pkgs.bash}/bin/bash -c 'exit 3' || r3=$?
+    r75=0; ${hookCap} ${pkgs.bash}/bin/bash -c 'exit 75' || r75=$?
+    r137=0; ${hookCap} ${pkgs.bash}/bin/bash -c 'kill -9 $$' 2>"$err_file" || r137=$?
+    args=$(${hookCap} ${dumpArgv} 'a b' 'c"d' "e'f" "" '${"$"}{HOME}' '$$')
+    inh_cg=$(${hookCap} ${pkgs.gawk}/bin/awk -F: '$1=="0" && $2=="" {print $3; exit}' /proc/self/cgroup)
+    echo "st $r0 $r3 $r75 $r137"
+    echo "args=$args"
+    echo "inh_cg=$inh_cg"
   '';
   mkHookFor =
     label: capDrv:
@@ -108,6 +133,7 @@ pkgs.writeShellScriptBin "memory-cap-host-cells" ''
     standalone-forged-env-does-not-inherit
     host-unavailable-and-nonmoving-refuse
     host-status-and-args-real-manager
+    inherited-status-and-args-real-manager
     whole-hook-qualifying-inherited
     whole-hook-old-red-and-md-controls
   )
@@ -153,8 +179,8 @@ pkgs.writeShellScriptBin "memory-cap-host-cells" ''
   fi
 
   t=$("$mktemp" -d "''${TMPDIR:-/tmp}/memory-cap-host.XXXXXX")
-  slice_hold_unit="gen9zhlohold$$.service"
-  slice_name="gen9zhlo$$.slice"
+  slice_hold_unit="genmemcaphold$$.service"
+  slice_name="genmemcap$$.slice"
   cleanup() {
     "$real_sc" --user stop "$slice_hold_unit" "$slice_name" >/dev/null 2>&1 || true
     "$rm" -rf "$t"
@@ -244,7 +270,7 @@ pkgs.writeShellScriptBin "memory-cap-host-cells" ''
     record inherited-sibling-control 0 "expected sibling outside $outer1, got $sib1_cg"
   fi
 
-  # 3 & 4: Exact 12G boundary (12884901888) inherits; 12G + 1 page (12884905984) does NOT inherit (K6).
+  # 3 & 4: Exact 12G boundary (12884901888) inherits; 12G + 1 page (12884905984) does NOT inherit.
   make_recorder "$t/rec3" "$t/rec3.log"
   out3=$("$real_sr" --user --scope -q --expand-environment=no -p MemoryMax=12884901888 -p MemorySwapMax=0 \
     "$bash" -c '
@@ -284,7 +310,7 @@ pkgs.writeShellScriptBin "memory-cap-host-cells" ''
     record inherited-12g-plus-1page-rejected 0 "outer=$outer4 cg=$cg4 max=$max4 swap=$sw4 launches=$l4 probes=$p4"
   fi
 
-  # 5: 16M / 4M exact vs 16M + 1 page (16777216 vs 16781312) (K6 M-suffix parsing).
+  # 5: 16M / 4M exact vs 16M + 1 page (16777216 vs 16781312) (M-suffix parsing).
   make_recorder "$t/rec5a" "$t/rec5a.log"
   out5a=$("$real_sr" --user --scope -q --expand-environment=no -p MemoryMax=16777216 -p MemorySwapMax=4194304 \
     "$bash" -c '
@@ -317,7 +343,7 @@ pkgs.writeShellScriptBin "memory-cap-host-cells" ''
     record inherited-16m-exact-and-plus-1page 0 "5a: outer=$outer5a cg=$cg5a l=$l5a | 5b: outer=$outer5b cg=$cg5b max=$max5b l=$l5b"
   fi
 
-  # 6: K5 swap predicate — outer MemoryMax=12G WITHOUT MemorySwapMax (swap=max) MUST NOT inherit.
+  # 6: Swap predicate — outer MemoryMax=12G WITHOUT MemorySwapMax (swap=max) MUST NOT inherit.
   make_recorder "$t/rec6" "$t/rec6.log"
   out6=$("$real_sr" --user --scope -q --expand-environment=no -p MemoryMax=12G \
     "$bash" -c '
@@ -339,7 +365,7 @@ pkgs.writeShellScriptBin "memory-cap-host-cells" ''
     record inherited-swap-unbounded-rejected 0 "outer=$outer6 oswap=$oswap6 cg=$cg6 sw=$sw6 launches=$l6"
   fi
 
-  # 7: K5 swap +1-page boundary — outer MemoryMax=16M MemorySwapMax=4M+4096 (4198400) MUST NOT inherit.
+  # 7: Swap +1-page boundary — outer MemoryMax=16M MemorySwapMax=4M+4096 (4198400) MUST NOT inherit.
   make_recorder "$t/rec7" "$t/rec7.log"
   out7=$("$real_sr" --user --scope -q --expand-environment=no -p MemoryMax=16777216 -p MemorySwapMax=4198400 \
     "$bash" -c '
@@ -433,7 +459,7 @@ pkgs.writeShellScriptBin "memory-cap-host-cells" ''
     record standalone-placement-from-uncapped 0 "caller=$caller9 cmax=$cmax9 cg=$cg9 max=$max9 sw=$sw9 l=$l9 p=$p9 dir_cg=$dir9_cg dir_max=$dir9_max"
   fi
 
-  # 10: Forged inheritance env markers in uncapped caller MUST NOT select inherited path (K2).
+  # 10: Forged inheritance env markers in uncapped caller MUST NOT select inherited path.
   make_recorder "$t/rec10" "$t/rec10.log"
   out10=$("$real_sr" --user --scope -q --expand-environment=no -p MemoryMax=infinity -p MemorySwapMax=infinity \
     "$bash" -c '
@@ -453,7 +479,7 @@ pkgs.writeShellScriptBin "memory-cap-host-cells" ''
     record standalone-forged-env-does-not-inherit 0 "caller=$caller10 cg=$cg10 launches=$l10"
   fi
 
-  # 11: Host unavailable cap (stub-fail) + K1 non-moving launcher (stub-lie) from uncapped caller.
+  # 11: Host unavailable cap (stub-fail) + non-moving launcher (stub-lie) from uncapped caller.
   "$mkdir" -p "$t/stub-fail" "$t/stub-lie"
   printf '#!%s\necho "forced no bus" >&2; exit 1\n' "$bash" > "$t/stub-fail/systemd-run"
   printf '#!%s\ncase " $* " in *" -- "*) while [ "$1" != -- ]; do shift; done; shift; exec "$@";; esac\nexit 0\n' "$bash" > "$t/stub-lie/systemd-run"
@@ -476,7 +502,7 @@ pkgs.writeShellScriptBin "memory-cap-host-cells" ''
     record host-unavailable-and-nonmoving-refuse 0 "rc_f=$rc11f rc_l=$rc11l e_f=$($cat "$t/e11f") e_l=$($cat "$t/e11l")"
   fi
 
-  # 12: Real-manager status & argument preservation (standalone + inherited: 0, 3, 75, 137 named, HOME/PID literals).
+  # 12: Real-manager status & argument preservation (standalone only — caller scope is infinity: 0, 3, 75, 137 named, HOME/PID literals).
   out12=$("$real_sr" --user --scope -q --expand-environment=no -p MemoryMax=infinity -p MemorySwapMax=infinity \
     "$bash" -c '
       r0=0; '"${hookCap}"' true || r0=$?
@@ -496,7 +522,27 @@ pkgs.writeShellScriptBin "memory-cap-host-cells" ''
     record host-status-and-args-real-manager 0 "st=[$st12] args=[$args12] err=$($cat "$t/e12")"
   fi
 
-  # 13 & 14: Whole qualifying hook under one real outer 12G/0-swap cap (new hook vs old-cap red control vs md-only control).
+  # 13: Real-manager status, signal, and argument preservation on the inherited arm (outer 12G/0-swap scope, 0 launches/probes).
+  make_recorder "$t/rec12b" "$t/rec12b.log"
+  out12b=$("$real_sr" --user --scope -q --expand-environment=no -p MemoryMax=12G -p MemorySwapMax=0 \
+    ${inhStatusDriver} "$t/rec12b" "$t/e12b" 2>&1)
+  outer12b=$(printf '%s\n' "$out12b" | "$awk" -F= '/^outer=/{print $2; exit}')
+  inh_cg12b=$(printf '%s\n' "$out12b" | "$awk" -F= '/^inh_cg=/{print $2; exit}')
+  st12b=$(printf '%s\n' "$out12b" | "$awk" '/^st /{print $2,$3,$4,$5; exit}')
+  args12b=$(printf '%s\n' "$out12b" | "$awk" '/^args=/{sub(/^args=/,""); print; exit}')
+  l12b=$("$grep" -c '^LAUNCH ' "$t/rec12b.log" || true)
+  p12b=$("$grep" -c '^PROBE ' "$t/rec12b.log" || true)
+  want_args12b="argc=6<a b><c\"d><e'f><><\${"$"}{HOME}><\$\$>"
+  if [ "$st12b" = "0 3 75 137" ] && [ "$args12b" = "$want_args12b" ] \
+     && "$grep" -q 'killed (exit 137)' "$t/e12b" \
+     && [ -n "$outer12b" ] && in_subtree "$inh_cg12b" "$outer12b" \
+     && [ "$l12b" = "0" ] && [ "$p12b" = "0" ]; then
+    record inherited-status-and-args-real-manager 1 "statuses=[$st12b] 137-named args=[$args12b] launches=$l12b probes=$p12b"
+  else
+    record inherited-status-and-args-real-manager 0 "st=[$st12b] args=[$args12b] want=[$want_args12b] launches=$l12b probes=$p12b outer=$outer12b inh_cg=$inh_cg12b err=$($cat "$t/e12b") out=$out12b"
+  fi
+
+  # 14 & 15: Whole qualifying hook under one real outer 12G/0-swap cap (new hook vs old-cap red control vs md-only control).
   repo="$t/hook-repo"
   "$mkdir" -p "$repo" "$t/pre-commit-home"
   export PRE_COMMIT_HOME="$t/pre-commit-home"
