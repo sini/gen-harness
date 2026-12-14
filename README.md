@@ -174,10 +174,14 @@ every commit touching a test cell. A hand-typed `nix-unit --flake ./ci#tests` is
 neither is `nix flake check ./ci`: both read the git-filtered copy and report green over the cell
 they cannot see. So `nix develop ./ci --command ci` is the command to run the suites and checks by.
 
-The `ci` and `ci-error` hooks also run `nix-unit` under a memory cap (`memory-cap.nix`): a
-`systemd-run --user --scope` with `MemoryMax=12G` and `MemorySwapMax=2G`, outside the committing
-shell's cgroup, passing the exit status through and naming a 137. Where the cap cannot be applied
-the hook runs uncapped and prints one stderr line naming why; on Darwin it runs uncapped and silent.
+The `ci` and `ci-error` hooks also run `nix-unit` under a memory cap (`memory-cap.nix`): on Linux,
+when the calling process is already inside a verified unified cgroup v2 ancestor whose effective
+`memory.max` and `memory.swap.max` are finite and at or below the cap (`12G` and `2G` by default),
+the payload runs in place without opening a sibling scope; otherwise it runs in a standalone
+`systemd-run --user --scope` (`MemoryMax=12G`, `MemorySwapMax=2G`, `--expand-environment=no`) with
+an in-scope cgroup v2 containment check before exec'ing the payload, passing the exit status through
+and naming a 137. Where containment cannot be verified on Linux the wrapper fails closed (exit 125)
+naming the cause; on Darwin it keeps the owner-ruled silent exec omission.
 
 The refusal covers every git-unknown byte under a root, whatever its extension or name — a file the
 collector would skip, `_`-prefixed or not `.nix`, refuses too, because the root is also a read
