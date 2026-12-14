@@ -30,6 +30,11 @@
         inherit pkgs;
         serialEval = inputs.gen-harness.lib.serialEval { inherit pkgs; };
       };
+      memoryCapHost = import ./memory-cap-host.nix {
+        inherit pkgs;
+        memoryCap = inputs.gen-harness.lib.memoryCap;
+        stagedCommitHook = inputs.gen-harness.lib.stagedCommitHook;
+      };
       relockArms = import ../relock-behaviour.nix {
         inherit pkgs fixtureName;
         name = "gen-harness";
@@ -48,12 +53,17 @@
       };
     in
     {
-      apps.tests-process.meta.description = "the relock behaviour arms, under the nix on PATH, in a network namespace of their own";
-      # The `lib.serialEval` cells run first, OUTSIDE the relock arms' namespace and under the
-      # column's own configuration, which those arms replace with this repository's.
+      apps.memory-cap-host.meta.description = "the memory-cap host witness cells (live cgroup v2 + systemd user manager, or declared counted NOT-RUN)";
+      apps.memory-cap-host.program = memoryCapHost;
+
+      apps.tests-process.meta.description = "the relock behaviour arms, serial-eval cells, and memory-cap host witness, under the nix on PATH";
+      # The `lib.serialEval` cells and `memory-cap` host witness run first, OUTSIDE the relock
+      # arms' namespace and under the column's own configuration, which those arms replace with
+      # this repository's.
       apps.tests-process.program = pkgs.writeShellScriptBin "tests-process" ''
         set -euo pipefail
         ${serialEvalCells}/bin/serial-eval-cells
+        ${memoryCapHost}/bin/memory-cap-host-cells
         exec ${relockArms}/bin/tests-process
       '';
     };

@@ -1,22 +1,76 @@
-# The commit hook's memory cap (`../memory-cap.nix`, den-hoag-a4rdd) as a flake CHECK: its exit status
-# is the command's in every arm, so a kill at the cap or a red never reads as a pass, and the cap's
-# values reach `systemd-run`. The sandbox has no user manager, so the systemd arm runs against a stub
-# that records its arguments and then runs the command; the real kill at the cap is measured outside
-# the sandbox (the a4rdd spec's probe). The wiring cells read the two runners the hook execs
-# (`pre-commit.settings.hooks.{ci,ci-error}.entry`) for the cap's store path, so reverting either
-# runner's `exec "${memoryCap}"` reds here, not only an edit to the cap itself. `published-is-internal`
-# holds `lib.memoryCap` (flake.nix) to the cap the runners exec, so a consumer's hook that takes the
-# published value runs the same cap. The cell count is held with equality.
+# The commit hook's memory cap (`../memory-cap.nix`) as a sandboxed flake CHECK (the CI-gating
+# half; live cgroup v2 placement and whole-hook cells live on the host witness plane in
+# `./memory-cap-host.nix`):
+#   - Non-moving launcher stub: caught by the in-scope verifier and refused with rc 125, exact
+#     refusal line, cause line, and zero payload execution.
+#   - Status-plumbing stub: explicitly verifies `$1 == ${cap.inScope}` and steps over it so the
+#     retained status and argument-preservation cells measure plumbing, not containment, with no
+#     caller-asserted env/arg containment flags in `memory-cap.nix` itself (verified by forged-env +
+#     fake `uname` negative control).
+#   - Host witness plane (`./memory-cap-host.nix`): reports a declared, counted NOT-RUN outcome
+#     (0/15 passed, 15/15 NOT-RUN) in the sandbox (no user manager), never a fake pass, and exits 77
+#     under `--require-host`.
+#   - Darwin (`hostPlatform.isDarwin = true`): keeps the silent exec omission (nix-config 4f102971)
+#     without failing closed.
+#   - Size parsing: invalid/unparseable `memoryMax` (`7Mi`, `0`, `infinity`) and `swapMax` (`max`)
+#     fail closed with rc 125; valid `7168K` + `0` swap pass through to `systemd-run`.
+#   - Wiring & published surface: `hooks.{ci,ci-error}.entry` each exec `${hookCap}`, and
+#     `lib.memoryCap` equals the internal import.
+# The cell count is held with equality.
 # shortcut: Linux-only cells (memory-cap.nix execs directly on Darwin); split the expectation when a darwin column builds checks.
 { inputs, ... }:
 {
   perSystem =
     { pkgs, config, ... }:
     let
-      cells = 16;
+      cells = 39;
       cap = import ../memory-cap.nix {
         inherit pkgs;
         name = "oracle";
+        memoryMax = "7M";
+        swapMax = "3M";
+      };
+      capZeroSwap = import ../memory-cap.nix {
+        inherit pkgs;
+        name = "oracle-zeroswap";
+        memoryMax = "7168K";
+        swapMax = "0";
+      };
+      badMemUnit = import ../memory-cap.nix {
+        inherit pkgs;
+        name = "oracle-bad-unit";
+        memoryMax = "7Mi";
+        swapMax = "3M";
+      };
+      badMemZero = import ../memory-cap.nix {
+        inherit pkgs;
+        name = "oracle-bad-zero";
+        memoryMax = "0";
+        swapMax = "0";
+      };
+      badMemInf = import ../memory-cap.nix {
+        inherit pkgs;
+        name = "oracle-bad-inf";
+        memoryMax = "infinity";
+        swapMax = "0";
+      };
+      badSwap = import ../memory-cap.nix {
+        inherit pkgs;
+        name = "oracle-bad-swap";
+        memoryMax = "7M";
+        swapMax = "max";
+      };
+      # Exercise the Darwin branch on Linux by setting `hostPlatform.isDarwin = true` while
+      # keeping Linux `pkgs.writeShellScript` so the resulting script runs in this sandbox.
+      darwinCap = import ../memory-cap.nix {
+        pkgs = pkgs // {
+          stdenv = pkgs.stdenv // {
+            hostPlatform = pkgs.stdenv.hostPlatform // {
+              isDarwin = true;
+            };
+          };
+        };
+        name = "oracle-darwin";
         memoryMax = "7M";
         swapMax = "3M";
       };
@@ -29,49 +83,225 @@
         inherit pkgs;
         name = "gen-harness";
       };
+      memoryCapHost = import ./memory-cap-host.nix {
+        inherit pkgs;
+        memoryCap = inputs.gen-harness.lib.memoryCap;
+        stagedCommitHook = inputs.gen-harness.lib.stagedCommitHook;
+      };
       hooks = config.pre-commit.settings.hooks;
     in
     {
       checks.memory-cap = pkgs.runCommand "gen-harness-memory-cap-cells" { } ''
         set -uo pipefail
         bash=${pkgs.bash}/bin/bash
+        refusal="gen-harness: memory cap unavailable; refusing to run command"
         cell() { if [ "$2" = "$3" ]; then echo "PASS $1"; else echo "FAIL $1: got [$2] want [$3]"; fi; }
-        run() { rc=0; ${cap} "$@" > out 2> err || rc=$?; }
-        mkdir stub
-        # A user manager is reachable: the probe (the run's own flags, then `true`) succeeds, any
-        # other call without `--` is refused, and the run records its arguments.
-        printf '#!%s\nif [ "$*" = "--user --scope -q --expand-environment=no -p MemoryMax=7M -p MemorySwapMax=3M true" ]; then exit 0; fi\ncase " $* " in *" -- "*) ;; *) echo "stub: unexpected call $*" >&2; exit 1;; esac\nprintf "%%s\\n" "$*" > %s/stub.args\nwhile [ "$1" != -- ]; do shift; done; shift; exec "$@"\n' \
-          "$bash" "$PWD" > stub/systemd-run
-        chmod +x stub/systemd-run
+        run_cap() { local c=$1; shift; rc=0; "$c" "$@" > out 2> err || rc=$?; }
+        run() { run_cap ${cap} "$@"; }
+        mkdir stub-lie stub-status stub-postfail stub-fail stub-old stub-forge
+
+        # Non-moving launcher stub: accepts probe, shifts past `--`, runs the given argv in place
+        # WITHOUT moving to a capped cgroup. The in-scope guard must catch this and refuse with
+        # rc 125 without running the payload.
+        cat > stub-lie/systemd-run <<EOF
+        #!$bash
+        if [ "\$*" = "--user --scope -q --expand-environment=no -p MemoryMax=7M -p MemorySwapMax=3M true" ]; then exit 0; fi
+        case " \$* " in *" -- "*) ;; *) echo "stub-lie: unexpected call \$*" >&2; exit 1;; esac
+        while [ "\$1" != -- ]; do shift; done; shift
+        exec "\$@"
+        EOF
+
+        # Status-plumbing stub: records probe vs launch counts, verifies the exact `inScope` guard
+        # path follows `--`, and explicitly steps over `inScope` so status/arg cells test plumbing
+        # without any caller-asserted containment flags in `memory-cap.nix`.
+        cat > stub-status/systemd-run <<EOF
+        #!$bash
+        case " \$* " in
+          *" -- "*)
+            echo launch >> "$PWD/counts"
+            printf '%s\n' "\$*" > "$PWD/stub.args"
+            while [ "\$1" != -- ]; do shift; done; shift
+            if [ "\$1" != "${cap.inScope}" ] && [ "\$1" != "${capZeroSwap.inScope}" ]; then
+              echo "stub-status: expected inScope guard after --, got \$1" >&2
+              exit 99
+            fi
+            shift
+            exec "\$@"
+            ;;
+          *" true ")
+            echo probe >> "$PWD/counts"
+            exit 0
+            ;;
+          *)
+            echo "stub-status: unexpected call \$*" >&2
+            exit 1
+            ;;
+        esac
+        EOF
+
+        # Post-probe launch rejection: probe exits 0, scope launch exits 1 without running payload.
+        cat > stub-postfail/systemd-run <<EOF
+        #!$bash
+        case " \$* " in
+          *" -- "*) echo "Failed to start transient scope unit" >&2; exit 1 ;;
+          *" true ") exit 0 ;;
+          *) exit 1 ;;
+        esac
+        EOF
+
+        # No user manager: every call fails (records probe vs launch counts).
+        cat > stub-fail/systemd-run <<EOF
+        #!$bash
+        case " \$* " in
+          *" -- "*) echo launch >> "$PWD/fail.counts" ;;
+          *" true ") echo probe >> "$PWD/fail.counts" ;;
+        esac
+        echo "Failed to connect to bus" >&2
+        exit 1
+        EOF
+
+        # systemd < 254: bare probe succeeds, `--expand-environment=no` is rejected.
+        cat > stub-old/systemd-run <<EOF
+        #!$bash
+        case " \$* " in *" --expand-environment=no "*) echo "systemd-run: unrecognized option --expand-environment=no" >&2; exit 1;; esac
+        [ "\$*" = "--user --scope -q true" ] && exit 0
+        echo "stub-old: unexpected call \$*" >&2
+        exit 1
+        EOF
+
+        # Forged-PATH control: fake `uname` claiming Darwin alongside `stub-lie`.
+        printf '#!%s\necho Darwin\n' "$bash" > stub-forge/uname
+        cp stub-lie/systemd-run stub-forge/systemd-run
+
+        chmod +x stub-lie/systemd-run stub-status/systemd-run stub-postfail/systemd-run \
+          stub-fail/systemd-run stub-old/systemd-run stub-forge/uname stub-forge/systemd-run
+
         {
-          PATH=$PWD/stub:$PATH
-          run true;                      cell stub-green "$rc" 0
-          run false;                     cell stub-red "$rc" 1
-          run "$bash" -c 'exit 75';      cell stub-75-passes-through "$rc" 75
-          run "$bash" -c 'kill -9 $$';   cell stub-kill-is-137 "$rc" 137
+          # --- Non-moving launcher refuses (1..4) ---
+          rm -f marker
+          PATH=$PWD/stub-lie:$PATH run "$bash" -c 'echo ran > marker; exit 3'
+          cell lie-refuses-125 "$rc" 125
+          grep -Fxq "$refusal" err && r=exact || r=wrong
+          cell lie-refusal-line "$r" exact
+          grep -Fq 'gen-harness: cause: in-scope containment check failed' err && c=named || c=unnamed
+          cell lie-cause-named "$c" named
+          [ ! -e marker ] && m=absent || m=ran
+          cell lie-no-payload-marker "$m" absent
+
+          # --- Retained status & argument preservation via status-plumbing stub (5..14) ---
+          : > counts
+          PATH=$PWD/stub-status:$PATH run true;                      cell stub-green "$rc" 0
+          PATH=$PWD/stub-status:$PATH run false;                     cell stub-red "$rc" 1
+          PATH=$PWD/stub-status:$PATH run "$bash" -c 'exit 75';      cell stub-75-passes-through "$rc" 75
+          PATH=$PWD/stub-status:$PATH run "$bash" -c 'kill -9 $$';   cell stub-kill-is-137 "$rc" 137
           grep -q 'killed (exit 137)' err && k=named || k=unnamed
           cell stub-kill-named "$k" named
-          cell stub-cap-values "$(cat stub.args)" "--user --scope -q --expand-environment=no -p MemoryMax=7M -p MemorySwapMax=3M -- $bash -c kill -9 \$\$"
-          # The probe fails: no user manager. The command still runs, uncapped, and stderr says so.
-          printf '#!%s\necho "Failed to connect to bus" >&2; exit 1\n' "$bash" > stub/systemd-run
-          run "$bash" -c 'echo ran; exit 3'; cell nobus-status "$rc" 3
-          cell nobus-ran "$(cat out)" ran
-          grep -q 'WITHOUT the 7M memory cap' err && n=named || n=unnamed
-          cell nobus-named "$n" named
-          # systemd < 254: the bare probe passes, `--expand-environment=no` is an unknown option.
-          # The probe carries the run's flags, so this lands in the named uncapped arm.
-          printf '#!%s\ncase " $* " in *" --expand-environment=no "*) echo "systemd-run: unrecognized option --expand-environment=no" >&2; exit 1;; esac\n[ "$*" = "--user --scope -q true" ] && exit 0\necho "stub: unexpected call $*" >&2; exit 1\n' \
-            "$bash" > stub/systemd-run
-          run "$bash" -c 'echo ran; exit 3'
-          grep -q 'WITHOUT the 7M memory cap' err && n=named || n=unnamed
-          cell oldsystemd-falls-back "$rc $(cat out) $n" "3 ran named"
-          # No systemd-run on PATH at all (the sandbox as it is).
-          rm stub/systemd-run
-          run false;                     cell nopath-red "$rc" 1
-          run "$bash" -c 'kill -9 $$';   cell nopath-kill-is-137 "$rc" 137
-          grep -q 'systemd-run is not on PATH' err && n=named || n=unnamed
-          cell nopath-named "$n" named
-          # The hook's two runners exec the cap.
+          cell stub-cap-values "$(cat stub.args)" "--user --scope -q --expand-environment=no -p MemoryMax=7M -p MemorySwapMax=3M -- ${cap.inScope} $bash -c kill -9 \$\$"
+          : > counts
+          PATH=$PWD/stub-status:$PATH run "$bash" -c 'printf "%s|%s|%s|%s" "$1" "$2" "$3" "$4"' _ 'a b' '${"$"}{HOME}' '$$' '--inscope'
+          cell stub-args-preserved "$rc $(cat out)" '0 a b|${"$"}{HOME}|$$|--inscope'
+          p_cnt=$(grep -c '^probe$' counts || true)
+          l_cnt=$(grep -c '^launch$' counts || true)
+          cell stub-probe-and-launch-counts "$p_cnt:$l_cnt" "1:1"
+
+          rm -f marker
+          PATH=$PWD/stub-postfail:$PATH run "$bash" -c 'echo ran > marker; exit 0'
+          [ "$rc" -ne 0 ] && nz=nonzero || nz=zero
+          cell postprobe-nonzero "$nz" nonzero
+          [ ! -e marker ] && m=absent || m=ran
+          cell postprobe-no-marker "$m" absent
+
+          # --- Fail-closed: unavailable cap (15..26) ---
+          rm -f marker
+          : > fail.counts
+          PATH=$PWD/stub-fail:$PATH run "$bash" -c 'echo ran > marker; echo ran; exit 3'
+          cell nobus-refuses-125 "$rc" 125
+          grep -Fxq "$refusal" err && r=exact || r=wrong
+          cell nobus-refusal-line "$r" exact
+          grep -Fq 'Failed to connect to bus' err && c=named || c=unnamed
+          cell nobus-cause-named "$c" named
+          [ ! -e marker ] && [ ! -s out ] && m=absent || m=ran
+          cell nobus-no-payload-marker "$m" absent
+          fp_cnt=$(grep -c '^probe$' fail.counts || true)
+          fl_cnt=$(grep -c '^launch$' fail.counts || true)
+          cell nobus-zero-payload-launches "$fp_cnt:$fl_cnt" "1:0"
+
+          rm -f marker
+          PATH=$PWD/stub-old:$PATH run "$bash" -c 'echo ran > marker; exit 3'
+          cell oldsystemd-refuses-125 "$rc" 125
+          grep -Fxq "$refusal" err && r=exact || r=wrong
+          cell oldsystemd-refusal-line "$r" exact
+          [ ! -e marker ] && m=absent || m=ran
+          cell oldsystemd-no-payload-marker "$m" absent
+
+          rm -f marker
+          run "$bash" -c 'echo ran > marker; exit 3'
+          cell nopath-refuses-125 "$rc" 125
+          grep -Fxq "$refusal" err && r=exact || r=wrong
+          cell nopath-refusal-line "$r" exact
+          grep -Fq 'systemd-run is not on PATH' err && c=named || c=unnamed
+          cell nopath-cause-named "$c" named
+          [ ! -e marker ] && m=absent || m=ran
+          cell nopath-no-payload-marker "$m" absent
+
+          # --- Size parsing fails closed on invalid values; accepts valid K + 0 swap (27..31) ---
+          rm -f marker; : > counts
+          PATH=$PWD/stub-status:$PATH run_cap ${badMemUnit} "$bash" -c 'echo ran > marker'
+          grep -Fxq "$refusal" err && r=exact || r=wrong
+          [ ! -e marker ] && [ ! -s counts ] && clean=ok || clean=leaked
+          cell bad-memmax-unit "$rc $r $clean" "125 exact ok"
+
+          rm -f marker
+          PATH=$PWD/stub-status:$PATH run_cap ${badMemZero} "$bash" -c 'echo ran > marker'
+          grep -Fxq "$refusal" err && r=exact || r=wrong
+          [ ! -e marker ] && m=absent || m=ran
+          cell bad-memmax-zero "$rc $r $m" "125 exact absent"
+
+          rm -f marker
+          PATH=$PWD/stub-status:$PATH run_cap ${badMemInf} "$bash" -c 'echo ran > marker'
+          grep -Fxq "$refusal" err && r=exact || r=wrong
+          [ ! -e marker ] && m=absent || m=ran
+          cell bad-memmax-infinity "$rc $r $m" "125 exact absent"
+
+          rm -f marker
+          PATH=$PWD/stub-status:$PATH run_cap ${badSwap} "$bash" -c 'echo ran > marker'
+          grep -Fxq "$refusal" err && r=exact || r=wrong
+          [ ! -e marker ] && m=absent || m=ran
+          cell bad-swapmax-invalid "$rc $r $m" "125 exact absent"
+
+          PATH=$PWD/stub-status:$PATH run_cap ${capZeroSwap} true
+          cell valid-kib-and-zero-swap "$rc $(cat stub.args)" "0 --user --scope -q --expand-environment=no -p MemoryMax=7168K -p MemorySwapMax=0 -- ${capZeroSwap.inScope} true"
+
+          # --- Forged env vars + fake uname=Darwin cannot bypass Linux fail-closed (32) ---
+          rm -f marker
+          GEN_MEMORY_CAP_INHERITED=1 GEN_MEMORY_CAP_SKIP=1 INSCOPE=0 CAP_BYTES=999999999999 CGROUP_ROOT=/tmp/fake \
+            PATH=$PWD/stub-forge:$PATH run "$bash" -c 'echo ran > marker; exit 0'
+          grep -Fxq "$refusal" err && r=exact || r=wrong
+          [ ! -e marker ] && m=absent || m=ran
+          cell forged-env-and-uname-refuses-125 "$rc $r $m" "125 exact absent"
+
+          # --- Darwin keeps silent exec omission (33..34) ---
+          run_cap ${darwinCap} "$bash" -c 'printf "%s|%s" "$1" "$2"; exit 3' _ 'a b' '${"$"}{HOME}'
+          [ ! -s err ] && se=empty || se=nonempty
+          cell darwin-runs-payload "$rc $(cat out) $se" '3 a b|${"$"}{HOME} empty'
+          run_cap ${darwinCap} true
+          [ ! -s err ] && se=empty || se=nonempty
+          cell darwin-green "$rc $se" "0 empty"
+
+          # --- Host witness plane reports declared, counted NOT-RUN in sandbox (35..36) ---
+          hrc=0
+          ${memoryCapHost}/bin/memory-cap-host-cells > host.out 2> host.err || hrc=$?
+          nr=$(grep -c '^NOT-RUN ' host.out || true)
+          ps=$(grep -c '^PASS ' host.out || true)
+          grep -Fq 'memory-cap-host: 0/15 passed, 0/15 failed, 15/15 NOT-RUN' host.out && hs=exact || hs=wrong
+          cell host-witness-sandbox-not-run "$hrc $nr $ps $hs" "0 15 0 exact"
+
+          hrc2=0
+          ${memoryCapHost}/bin/memory-cap-host-cells --require-host > host2.out 2> host2.err || hrc2=$?
+          grep -Fq 'memory-cap-host: 0/15 passed, 0/15 failed, 15/15 NOT-RUN' host2.out && hs2=exact || hs2=wrong
+          cell host-witness-require-host-refuses "$hrc2 $hs2" "77 exact"
+
+          # --- Wiring & published binding (37..39) ---
           for h in ci:${hooks.ci.entry} ci-error:${hooks.ci-error.entry}; do
             grep -qF ${hookCap} "''${h#*:}" && w=capped || w=uncapped
             cell "wiring-''${h%%:*}" "$w" capped
