@@ -37,20 +37,25 @@
 # gen-bind, host, k = 16 / 20 / 22 => 1.4 / 3.2 / 8.6 s. No live consumer has that shape (every
 # live walk <= 5.5 s upstream).
 #
-# ★ FOREIGN ROOTS ARE DECLARED (den-hoag-ydm94 R9 (a)). A namespace re-exported from another eval
-# (ADR-0014: re-handing, not constructing) is not this library's published surface: the re-export
-# site is its own published name, what the name points at is not. `foreign.<path> = <origin>` names
-# such a site; the walk forces it to WHNF and does not descend. A declaration the walk never stopped
-# at (an absent path, a leaf, or a path under another declared root) is refused by
-# name, so a declaration is live exactly when the walk used it. The key is the path as the walk
-# renders it, without the `lib.` prefix, a segment that is not a plain identifier quoted as nixpkgs
-# `showAttrPath` quotes it: an own name `"engine.lib"` and the nested path `engine.lib` are distinct
-# keys, and the error context below names the key a declarer writes.
-# ★ THE LIMIT. The check cannot verify that a declared path IS foreign: a declaration on an own
-# namespace silences that namespace's walk, and the origin text and the stale refusal are what an
-# honest caller gets. The ruling's other clause, that an UNDECLARED foreign root is refused by name,
-# is not constructed here: an undeclared foreign namespace is walked as own (a divergent one reds
-# with `max-call-depth exceeded`, a finite one is walked green).
+# ★ FOREIGN ROOTS ARE DECLARED. A namespace re-exported from another eval (ADR-0014: re-handing,
+# not constructing — including a sibling library's re-handed namespace) is not this library's
+# published surface: the re-export site is its own published name, what the name points at is not.
+# `foreign.<path> = <origin>` names such a site; the walk forces the site to WHNF and stops
+# without descending. A declaration the walk never stops at (an absent path, a leaf, or a path
+# under another declared root) is refused by name, and any declaration beside `entry = "not-owed"`
+# is refused by name, so a declaration is live exactly when the walk stops at it. The key is the
+# path as the walk renders it, without the `lib.` prefix, with any segment that is not a plain
+# identifier quoted as nixpkgs `showAttrPath` quotes it: an own name `"engine.lib"` and the nested
+# path `engine.lib` are distinct keys, and the error context below names the key a declarer writes.
+# ★ DECLARATION ONLY — THE LIMIT. ADR-0014 locates foreignness in eval provenance, which the author
+# knows and no pure value-level predicate observes across all three evaluators:
+#   · Declared own namespace: the check cannot verify that a declared path IS foreign, so a
+#     declaration on an own namespace silences that namespace's walk; the origin text and the
+#     unreached refusal are what an honest caller gets.
+#   · Undeclared foreign root: walked as own. An undeclared divergent root aborts loudly with
+#     `max-call-depth exceeded`, naming its path through the error context below (on Lix only under
+#     `--show-trace`). An undeclared finite re-export is walked as own (passing green when its
+#     names evaluate) and is the author's declaration debt.
 let
   # s0: the root at its declared point. Arity dispatch because neither `import p` nor
   # `import p { }` is total over both root shapes (a set root, a lambda root).
