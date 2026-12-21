@@ -224,7 +224,7 @@ jobs:
             echo "GEN_HARNESS_NIX_CONFIG"
           } >> "$GITHUB_ENV"
           echo "$bin" >> "$GITHUB_PATH"
-          echo "evaluator: $bin"
+          echo "self-hosted engine: $bin"
 
       # ★ THE ARCHIVE CREDENTIAL. An eval-time `builtins.fetchTarball` of
       # `https://github.com/<o>/<r>/archive/<rev>.tar.gz` (the hub's and every member shim's
