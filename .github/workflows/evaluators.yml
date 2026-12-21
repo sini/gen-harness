@@ -78,6 +78,13 @@ on:
         description: Run each column's checks and process planes as two jobs, `<evaluator> / checks` and `<evaluator> / process`. Off, a column is one job named `<evaluator>`.
         type: boolean
         default: false
+      # Opt-in. A listed job runs on the caller's self-hosted runners (labels `self-hosted, Linux, X64,
+      # nix`: a NixOS host with a nix daemon, no sudo) and installs nothing; see `pinned evaluator,
+      # self-hosted` below. Empty, every job runs on `ubuntu-latest` as before.
+      self-hosted-jobs:
+        description: 'A JSON list of job names (`nix / checks`, `lix`, `fmt`, ...) that run on the self-hosted runners instead of `ubuntu-latest`.'
+        type: string
+        default: "[]"
 
 # ★ THE ONE PLACE THE THREE EVALUATORS ARE PINNED. The error plane's engine inputs (gen-harness
 # `flake.nix`: nix-upstream, nix-determinate, nix-lix) carry the same versions, and
@@ -121,7 +128,8 @@ env:
 jobs:
   evaluate:
     name: ${{ matrix.plane == 'column' && matrix.evaluator || format('{0} / {1}', matrix.evaluator, matrix.plane) }}
-    runs-on: ubuntu-latest
+    # The job's own name, looked up in the caller's `self-hosted-jobs`.
+    runs-on: ${{ contains(fromJSON(inputs.self-hosted-jobs), matrix.plane == 'column' && matrix.evaluator || format('{0} / {1}', matrix.evaluator, matrix.plane)) && fromJSON('["self-hosted","Linux","X64","nix"]') || 'ubuntu-latest' }}
     strategy:
       # A red column must never cancel the other two: attribution is the point of the matrix.
       fail-fast: false
@@ -137,7 +145,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       - name: install upstream Nix ${{ env.NIX_VERSION }}
-        if: matrix.evaluator == 'nix'
+        if: matrix.evaluator == 'nix' && runner.environment == 'github-hosted'
         uses: cachix/install-nix-action@13d8dd58da0234aa297dedd986986ccb8e7f3e24 # v31.11.1
         with:
           install_url: https://releases.nixos.org/nix/nix-${{ env.NIX_VERSION }}/install
@@ -149,7 +157,7 @@ jobs:
             ${{ env.RELEASE_CACHE_CONF }}
 
       - name: install Determinate Nix ${{ env.DETERMINATE_VERSION }}
-        if: matrix.evaluator == 'determinate'
+        if: matrix.evaluator == 'determinate' && runner.environment == 'github-hosted'
         uses: DeterminateSystems/nix-installer-action@3138316df39ed29be04236d7ffc686fa525866aa # v23
         with:
           source-tag: v${{ env.DETERMINATE_VERSION }}
@@ -168,7 +176,7 @@ jobs:
       # the runner, both arms one run). `nix-daemon.service` runs the same binary listening itself, and
       # its `Conflicts=` stops the socket. The installer's self-test runs before the switch and still WARNs.
       - name: install Lix ${{ env.LIX_VERSION }}
-        if: matrix.evaluator == 'lix'
+        if: matrix.evaluator == 'lix' && runner.environment == 'github-hosted'
         env:
           TOKEN: ${{ github.token }}
         run: |
@@ -186,6 +194,37 @@ jobs:
             --extra-conf "$RELEASE_CACHE_CONF"
           sudo systemctl start nix-daemon.service
           echo /nix/var/nix/profiles/default/bin >> "$GITHUB_PATH"
+
+      # ★ A SELF-HOSTED COLUMN INSTALLS NOTHING. Its evaluator is the harness's engine for the family
+      # (`evaluators.nix`, `legacyPackages.evaluators` of every mkCi ci flake): the store path the
+      # error plane runs and `evaluator identity` compares, built by the host's nix and put first on
+      # PATH. Its configuration is that engine's `nix.conf` (EVAL_CONF and the family's lines) plus
+      # what the installers are handed, through NIX_CONFIG, with the host's nix.conf shut out by an
+      # empty NIX_CONF_DIR (it may name settings, such as an experimental feature, no hosted column
+      # has). The runner's own NIX_CONFIG (build concurrency) is kept. The daemon is the host's.
+      - name: pinned evaluator, self-hosted (${{ matrix.evaluator }})
+        if: runner.environment == 'self-hosted'
+        env:
+          TOKEN: ${{ github.token }}
+          FAMILY: ${{ matrix.evaluator }}
+        run: |
+          root="$RUNNER_TEMP/gen-evaluators"
+          NIX_CONFIG="${NIX_CONFIG:-}"$'\n'"access-tokens = github.com=$TOKEN" nix build ./ci#legacyPackages.x86_64-linux.evaluators --out-link "$root"
+          bin=$(dirname "$(readlink -f "$root/$FAMILY/bin/nix")")
+          mkdir -p "$RUNNER_TEMP/gen-nix-conf"
+          {
+            echo "NIX_CONF_DIR=$RUNNER_TEMP/gen-nix-conf"
+            echo "NIX_USER_CONF_FILES="
+            echo "NIX_PATH="
+            echo "NIX_CONFIG<<GEN_HARNESS_NIX_CONFIG"
+            [ -z "${NIX_CONFIG:-}" ] || printf '%s\n' "$NIX_CONFIG"
+            cat "$root/$FAMILY/nix.conf"
+            printf '%s\n' "$RELEASE_CACHE_CONF"
+            echo "access-tokens = github.com=$TOKEN"
+            echo "GEN_HARNESS_NIX_CONFIG"
+          } >> "$GITHUB_ENV"
+          echo "$bin" >> "$GITHUB_PATH"
+          echo "evaluator: $bin"
 
       # ★ THE ARCHIVE CREDENTIAL. An eval-time `builtins.fetchTarball` of
       # `https://github.com/<o>/<r>/archive/<rev>.tar.gz` (the hub's and every member shim's
@@ -375,11 +414,31 @@ jobs:
     # built wrappers (treefmt, treefmt.toml, mdformat-wrapped), and magic-nix-cache's uploads in this
     # job were re-uploads of the same job's own downloads — 950 of 950 across relock 35's pass 1. Its
     # Post step alone cost 14.5 of 157.9 that pass's job-minutes for zero net gain.
-    runs-on: ubuntu-latest
+    runs-on: ${{ contains(fromJSON(inputs.self-hosted-jobs), 'fmt') && fromJSON('["self-hosted","Linux","X64","nix"]') || 'ubuntu-latest' }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: DeterminateSystems/nix-installer-action@3138316df39ed29be04236d7ffc686fa525866aa # v23
+        if: runner.environment == 'github-hosted'
         with:
           source-tag: v${{ env.DETERMINATE_VERSION }}
+      # Self-hosted: the harness's Determinate engine, as a column's `pinned evaluator, self-hosted`.
+      - name: pinned evaluator, self-hosted (determinate)
+        if: runner.environment == 'self-hosted'
+        env:
+          TOKEN: ${{ github.token }}
+        run: |
+          root="$RUNNER_TEMP/gen-evaluators"
+          NIX_CONFIG="${NIX_CONFIG:-}"$'\n'"access-tokens = github.com=$TOKEN" nix build ./ci#legacyPackages.x86_64-linux.evaluators --out-link "$root"
+          mkdir -p "$RUNNER_TEMP/gen-nix-conf"
+          {
+            echo "NIX_CONF_DIR=$RUNNER_TEMP/gen-nix-conf"
+            echo "NIX_USER_CONF_FILES="
+            echo "NIX_CONFIG<<GEN_HARNESS_NIX_CONFIG"
+            [ -z "${NIX_CONFIG:-}" ] || printf '%s\n' "$NIX_CONFIG"
+            cat "$root/determinate/nix.conf"
+            echo "access-tokens = github.com=$TOKEN"
+            echo "GEN_HARNESS_NIX_CONFIG"
+          } >> "$GITHUB_ENV"
+          dirname "$(readlink -f "$root/determinate/bin/nix")" >> "$GITHUB_PATH"
       - run: nix fmt -- --ci
         working-directory: ${{ inputs.fmt-directory }}
