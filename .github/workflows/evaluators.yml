@@ -80,9 +80,12 @@ on:
         default: false
       # Opt-in. A listed job runs on the caller's self-hosted runners (labels `self-hosted, Linux, X64,
       # nix`: a NixOS host with a nix daemon, no sudo) and installs nothing; see `pinned evaluator,
-      # self-hosted` below. Empty, every job runs on `ubuntu-latest` as before.
+      # self-hosted` below. Empty, every job runs on `ubuntu-latest` as before. Checks jobs and `fmt`
+      # only: a process plane (so a whole column too) runs the AppArmor step's `sudo -n`, which such a
+      # runner refuses. A routed checks job's store is warm, so its green says each check's drvPath was
+      # built once and passed, not that it was re-executed for this run.
       self-hosted-jobs:
-        description: 'A JSON list of job names (`nix / checks`, `lix`, `fmt`, ...) that run on the self-hosted runners instead of `ubuntu-latest`.'
+        description: 'A JSON list of job names (`nix / checks`, `lix / checks`, `fmt`, ...) that run on the self-hosted runners instead of `ubuntu-latest`. Checks jobs and `fmt` only; a process plane cannot run there.'
         type: string
         default: "[]"
 
@@ -262,6 +265,7 @@ jobs:
       # (chiefly nix-unit 2.35.1, compiled in the devShell) costs about what its Run step did.
 
       - name: release cache configuration
+        if: runner.environment == 'github-hosted'
         run: |
           [ -n "$RELEASE_CACHE_CONF" ] || { echo "::error::release cache configuration is unavailable"; exit 1; }
           rc=0
@@ -278,6 +282,33 @@ jobs:
               esac
             done
           done <<< "$RELEASE_CACHE_CONF"
+          # The archive credential: the column's evaluator names the harness's netrc, and that file
+          # is 0600 with a github.com line. Read, never printed.
+          nf=$(nix config show netrc-file)
+          echo "netrc-file = $nf"
+          [ "$nf" = "$RUNNER_TEMP/gen-harness.netrc" ] || { echo "::error::the ${{ matrix.evaluator }} column runs 'netrc-file = $nf', not the harness's archive credential"; rc=1; }
+          { [ "$(stat -c %a "$nf")" = 600 ] && grep -q '^machine github\.com ' "$nf"; } || { echo "::error::'$nf' is not a 0600 netrc holding a github.com line"; rc=1; }
+          exit "$rc"
+
+      # ★ SELF-HOSTED, ACQUISITION IS THE HOST DAEMON'S. The column's NIX_CONFIG carries RELEASE_CACHE_CONF
+      # (written by `pinned evaluator, self-hosted`), so reading it back would read this workflow's own
+      # input, and a daemon that does not trust the client ignores the client's substituters and keys.
+      # This step asserts that trust state and says what it means: the caches and keys are the host's,
+      # and nothing here covers them. The netrc half is the hosted step's: an eval-time fetch runs in
+      # the client, so the client's netrc-file is what it uses.
+      - name: release cache configuration, self-hosted
+        if: runner.environment == 'self-hosted'
+        run: |
+          rc=0
+          # Lix names the command `ping`; upstream and Determinate deprecate that alias for `info`.
+          case "${{ matrix.evaluator }}" in lix) sub=ping ;; *) sub=info ;; esac
+          store=$(nix store "$sub" --json)
+          echo "store: $store"
+          case "$store" in
+            *'"trusted":false'*) echo "the host daemon does not trust this client: the ${{ matrix.evaluator }} column's substituters and trusted-public-keys are the host's, RELEASE_CACHE_CONF reaches the client only, and this step does not cover acquisition" ;;
+            *'"trusted":true'*) echo "::error::the host daemon trusts this client, so it takes the client's RELEASE_CACHE_CONF; this step covers only an untrusted client"; rc=1 ;;
+            *) echo "::error::cannot read whether the host daemon trusts this client from '$store'"; rc=1 ;;
+          esac
           # The archive credential: the column's evaluator names the harness's netrc, and that file
           # is 0600 with a github.com line. Read, never printed.
           nf=$(nix config show netrc-file)
@@ -433,6 +464,7 @@ jobs:
           {
             echo "NIX_CONF_DIR=$RUNNER_TEMP/gen-nix-conf"
             echo "NIX_USER_CONF_FILES="
+            echo "NIX_PATH="
             echo "NIX_CONFIG<<GEN_HARNESS_NIX_CONFIG"
             [ -z "${NIX_CONFIG:-}" ] || printf '%s\n' "$NIX_CONFIG"
             cat "$root/determinate/nix.conf"
