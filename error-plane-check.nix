@@ -19,7 +19,9 @@
 # cheap on local disk, a stall on a slow store (over a minute per cell on an overlay over virtiofs). So
 # the builder copies each re-pinned tree ONCE into `$TMPDIR/in/<store basename>` and points the lock
 # at the copy, narHash unchanged; every cell then re-hashes a local copy. The set is `repinned`, the
-# one `repin` rewrites, never re-derived in the builder. `error-plane-inputs.py` writes the paths, and
+# one `repin` rewrites, never re-derived in the builder; it is deduplicated HERE, by store path, because
+# under lazy-trees two nodes locking one tree evaluate to unequal virtual paths that both become that
+# store path in the derivation, so `lib.unique` keeps both. `error-plane-inputs.py` writes the paths, and
 # then refuses by name any `path` node still naming the outer store, since that regression is green
 # and only slow. Every column copies, not Determinate alone: a column differs only in its evaluator
 # (`error-plane-engines.nix`, "ONE SOURCE FOR THE COLUMN'S CONFIGURATION"; `evaluators.yml`). Cost:
@@ -148,7 +150,9 @@ in
           chmod -R u+w "$TMPDIR/src"
           cp "$lockJsonPath" "$TMPDIR/src/ci/flake.lock"
           mkdir "$TMPDIR/in"
-          for p in ${lib.escapeShellArgs (lib.unique (lib.attrValues repinned))}; do cp -r "$p" "$TMPDIR/in/"; done
+          for p in ${lib.escapeShellArgs (lib.attrValues repinned)}; do
+            [ -e "$TMPDIR/in/''${p##*/}" ] || cp -r "$p" "$TMPDIR/in/"
+          done
           chmod -R u+w "$TMPDIR/in"
           ${pkgs.python3}/bin/python3 ${./error-plane-inputs.py} "$TMPDIR/src/ci/flake.lock" "$repinnedJsonPath" "$TMPDIR/in" ${builtins.storeDir}
           PATH="${engine.pkg}/bin:$PATH" ${pkgs.python3}/bin/python3 ${./error-plane-runner.py} "$TMPDIR/src" "path:$TMPDIR/src?dir=ci"
