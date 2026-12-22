@@ -24,10 +24,11 @@
 # store path in the derivation, so `lib.unique` keeps both. `error-plane-inputs.py` writes the paths, and
 # then refuses by name any `path` node still naming the outer store, since that regression is green
 # and only slow. Every column copies, not Determinate alone: a column differs only in its evaluator
-# (`error-plane-engines.nix`, "ONE SOURCE FOR THE COLUMN'S CONFIGURATION"; `evaluators.yml`). Cost:
-# about 700 MB copied per gen-merge-sized build; Nix and Lix then copy the trees again into their
-# private store. An error message that prints an input location reads `$TMPDIR/in/…` on a column
-# that reads the input in place.
+# (`error-plane-engines.nix`, "ONE SOURCE FOR THE COLUMN'S CONFIGURATION"; `evaluators.yml`). Cost: a
+# copy per build of every column, file-count bound (gen-merge's 24 trees: 105,040 entries, 229 MB),
+# which Nix and Lix then copy again into their private store. An error message that prints an input
+# location reads `$TMPDIR/in/…` on Determinate, which reads the input in place; Nix and Lix print
+# their private-store copy, before and after.
 #
 # ★ THE LOCK IS THE FILE, SO AN IN-MEMORY OVERRIDE IS REFUSED. The inner evaluation reads
 # `ci/flake.lock` as written in the tree; `--override-input` changes the outer evaluation only. An

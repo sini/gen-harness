@@ -271,8 +271,9 @@ as written, so an in-memory `--override-input` of a ci input is refused by name:
 test a harness change against a consumer. The build copies each input tree it reaches into its own
 build directory once and points the lock at the copies, so a cell re-reads a local copy rather than
 the store (Determinate re-hashes every `path` input in each process), and it refuses by name a lock
-node still read from the store. An error message that prints an input location therefore reads the
-build directory. Move the caller's `evaluators.yml@<sha>` to the same rev
+node still read from the store. On Determinate, which reads an input in place, an error message that
+prints an input location therefore reads the build directory; Nix and Lix print their private-store
+copy either way. Move the caller's `evaluators.yml@<sha>` to the same rev
 in that act, as `relock` does: `checks.ci-plane-coverage` refuses a workflow ref that differs from the
 locked harness (`caller-ref-is-locked-harness`), and bare `ci` builds that check. A caller outside the declarer's flake builds the same
 check through `lib.checks.errorPlane`, and its `rebind` judges the plane with named root inputs
