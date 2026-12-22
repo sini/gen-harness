@@ -85,12 +85,14 @@
       # `agents-md-span-arms.nix` its anchored-coordinate arms, occurrence against binder predicate.
       # `staged-commit-hook.nix` adds a flake CHECK: the published commit hook and its writer, run over
       # git fixtures in the sandbox with an exact cell count. `staged-commit-hook-sparse.nix` adds its
-      # sparse-export cells, the same hook built with `wholeTree`.
+      # sparse-export cells, the same hook built with `wholeTree`. `error-plane-inputs.nix` adds a flake
+      # CHECK: `checks.tests-error`'s input-copy refusal, the shipped script over fixture locks.
       extraModules = [
         ./tests-error.nix
         ./tests-process.nix
         ./process-plane-guard.nix
         ./lock-evaluator.nix
+        ./error-plane-inputs.nix
         ./read-roots-guard.nix
         ./staged-commit-hook.nix
         ./staged-commit-hook-sparse.nix

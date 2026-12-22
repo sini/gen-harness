@@ -14,6 +14,19 @@
 # The walk starts at the root and never crosses an engine edge: those subtrees stay as locked and
 # are never forced, since the engine itself comes from the outer evaluation.
 #
+# ★ THE INPUT COPY (den-hoag-e7oa1). The runner starts one `nix eval` per cell, and Determinate with
+# `lazy-trees = true` re-hashes every `path` input in EVERY process, walking `/nix/store` each time:
+# cheap on local disk, a stall on a slow store (over a minute per cell on an overlay over virtiofs). So
+# the builder copies each re-pinned tree ONCE into `$TMPDIR/in/<store basename>` and points the lock
+# at the copy, narHash unchanged; every cell then re-hashes a local copy. The set is `repinned`, the
+# one `repin` rewrites, never re-derived in the builder. `error-plane-inputs.py` writes the paths, and
+# then refuses by name any `path` node still naming the outer store, since that regression is green
+# and only slow. Every column copies, not Determinate alone: a column differs only in its evaluator
+# (`error-plane-engines.nix`, "ONE SOURCE FOR THE COLUMN'S CONFIGURATION"; `evaluators.yml`). Cost:
+# about 700 MB copied per gen-merge-sized build; Nix and Lix then copy the trees again into their
+# private store. An error message that prints an input location reads `$TMPDIR/in/…` on a column
+# that reads the input in place.
+#
 # ★ THE LOCK IS THE FILE, SO AN IN-MEMORY OVERRIDE IS REFUSED. The inner evaluation reads
 # `ci/flake.lock` as written in the tree; `--override-input` changes the outer evaluation only. An
 # overridden ci input would therefore be judged at the pin the FILE names while the invocation
@@ -80,16 +93,21 @@ let
         )
       );
   live = reach { } lock.root;
+  # Each re-pinned node and the store tree it is fetched to. This one set is both what `repin`
+  # rewrites and what the builder copies, so the two cannot name different nodes.
+  repinned = lib.mapAttrs (_: node: (builtins.fetchTree node.locked).outPath) (
+    lib.filterAttrs (n: _: n != lock.root && live ? ${n}) lock.nodes
+  );
   repin =
     n: node:
-    if n == lock.root || !(live ? ${n}) then
+    if !(repinned ? ${n}) then
       node
     else
       node
       // {
         locked = {
           type = "path";
-          path = (builtins.fetchTree node.locked).outPath;
+          path = repinned.${n};
           inherit (node.locked) narHash;
         }
         // lib.optionalAttrs (node.locked ? dir) { inherit (node.locked) dir; };
@@ -110,7 +128,11 @@ in
       pkgs.runCommand "${name}-tests-error"
         {
           lockJson = builtins.toJSON (lock // { nodes = builtins.mapAttrs repin lock.nodes; });
-          passAsFile = [ "lockJson" ];
+          repinnedJson = builtins.toJSON repinned;
+          passAsFile = [
+            "lockJson"
+            "repinnedJson"
+          ];
           passthru = {
             inherit family;
             engine = engine.pkg;
@@ -125,6 +147,10 @@ in
           cp -r ${root} "$TMPDIR/src"
           chmod -R u+w "$TMPDIR/src"
           cp "$lockJsonPath" "$TMPDIR/src/ci/flake.lock"
+          mkdir "$TMPDIR/in"
+          for p in ${lib.escapeShellArgs (lib.unique (lib.attrValues repinned))}; do cp -r "$p" "$TMPDIR/in/"; done
+          chmod -R u+w "$TMPDIR/in"
+          ${pkgs.python3}/bin/python3 ${./error-plane-inputs.py} "$TMPDIR/src/ci/flake.lock" "$repinnedJsonPath" "$TMPDIR/in" ${builtins.storeDir}
           PATH="${engine.pkg}/bin:$PATH" ${pkgs.python3}/bin/python3 ${./error-plane-runner.py} "$TMPDIR/src" "path:$TMPDIR/src?dir=ci"
           touch $out
         '';
