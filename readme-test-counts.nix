@@ -166,7 +166,7 @@ let
       strip = re: t: lib.concatStrings (builtins.filter builtins.isString (builtins.split re t));
     in
     strip ratioRe (strip phraseRe s);
-  unreadRe = "([0-9]+/[0-9]+|⇒|[0-9][*_ ]*(tests?|suites?)|(tests?|suites?)[*_ ]*[0-9])";
+  unreadRe = "([0-9]+/[0-9]+|⇒|[0-9]+[*_ ]*(tests?|suites?)|(tests?|suites?)[*_ ]*[0-9]+)";
   unreadIn =
     s:
     let
