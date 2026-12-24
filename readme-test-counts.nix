@@ -19,10 +19,10 @@
 #     around the arrow, states that the named plane collects A cells and B cells — nix-unit's
 #     `passed/total`, both halves held. `` `nix-unit --flake ./ci#tests` ⇒ `310/310 successful` ``
 #     reads as one such claim.
-# A marked line is checked WHOLE: once the spans the two forms read are removed, a figure-shaped
-# fragment left on it (a ratio, a `⇒`, or a digit run beside `test`/`suite`) refuses the line, so a
-# bold split (`**310** tests`), another arrow, another command or another word order cannot sit
-# unread beside a read claim. Digits with separators (`1,234`) are refused the same way, never read
+# A marked line carries ONLY claims this check reads: once the spans the two forms read are removed,
+# any digit left on it refuses the line. So a bold split (`**310** tests`), another arrow, another
+# command, another word order, a sha or a date cannot sit unread beside a read claim; move such a
+# figure to an unmarked line. Digits with separators (`1,234`) are refused the same way, never read
 # as their tail. What stays unread is a count in words and a figure on another line. Put the marker on the line
 # that carries the figures, anywhere but at its very start — a line opening with `<!--` starts a
 # CommonMark HTML block and renders the rest of the line raw. A marker inside code is shown, not
@@ -157,16 +157,18 @@ let
   phraseRe = "(^|[^0-9,.])([0-9]+) tests? across ([0-9]+) suites?";
   ratioRe = "\\./ci#(testsError|tests)[` ]*⇒[` ]*([0-9]+)/([0-9]+)";
 
-  # What a line holds once every span the two forms read is removed, and the first figure-shaped
-  # fragment left in it: a ratio, an arrow, or a digit run beside `test`/`suite` either way round.
-  # A marked line with such a residue is refused (gen-scope's unconsumed-span rule, per line).
+  # What a line holds once every span the two forms read is removed, and the first digit left in it.
+  # A marked line with ANY digit in its residue is refused (gen-scope's unconsumed-span rule, per
+  # line): a list of figure shapes missed backticked digits, an NBSP, a colon and other arrows. The
+  # pattern matches exactly when a digit is present; its tail only widens the quoted fragment to the
+  # number with its separators and a following `test`/`suite`, so `1,234 tests` is quoted whole.
   residueOf =
     s:
     let
       strip = re: t: lib.concatStrings (builtins.filter builtins.isString (builtins.split re t));
     in
     strip ratioRe (strip phraseRe s);
-  unreadRe = "([0-9]+/[0-9]+|⇒|[0-9]+[*_ ]*(tests?|suites?)|(tests?|suites?)[*_ ]*[0-9]+)";
+  unreadRe = "([0-9][0-9,.]*([*_ ]*(tests?|suites?))?)";
   unreadIn =
     s:
     let
@@ -218,7 +220,7 @@ let
         unread = unreadIn l.text;
       in
       lib.optional (unread != null)
-        "${at} carries ${marker} and a figure this check does not read (`${unread}`). Write it in one of the two claim forms, or move it off the marked line; a marked line is checked whole or not at all."
+        "${at} carries ${marker} and a figure this check does not read (`${unread}`). A marked line carries only claims this check reads: write it in one of the two claim forms, or move it off the marked line."
       ++ (
         if claims == [ ] then
           [
@@ -357,11 +359,52 @@ let
       claims = 2;
       failures = 1;
     };
-    # The refusal's reach: digits that are not beside `test`/`suite`, a ratio or an arrow are prose.
-    bare-numbers-beside-a-right-claim-pass = {
+    # A marked line carries only claims this check reads: ANY digit left once they are read refuses
+    # it, whatever stands beside it. A list of figure shapes was measured to miss each seed below.
+    bare-number-beside-a-right-claim-is-refused = {
       text = "**12 tests across 3 suites**, measured at 7d85bce on 2026-12-24 ${marker}\n";
       claims = 2;
-      failures = 0;
+      failures = 1;
+    };
+    backticked-digits-are-refused = {
+      text = "**12 tests across 3 suites**, of which `13` run here ${marker}\n";
+      claims = 2;
+      failures = 1;
+    };
+    nbsp-between-figure-and-word-is-refused = {
+      text = "**12 tests across 3 suites** and 13 tests more ${marker}\n";
+      claims = 2;
+      failures = 1;
+    };
+    nbsp-entity-between-figure-and-word-is-refused = {
+      text = "**12 tests across 3 suites** and 13&nbsp;tests more ${marker}\n";
+      claims = 2;
+      failures = 1;
+    };
+    colon-suite-figure-is-refused = {
+      text = "**12 tests across 3 suites** (suites: 4) ${marker}\n";
+      claims = 2;
+      failures = 1;
+    };
+    colon-test-figure-is-refused = {
+      text = "**12 tests across 3 suites** (tests: 13) ${marker}\n";
+      claims = 2;
+      failures = 1;
+    };
+    spaced-ratio-after-another-arrow-is-refused = {
+      text = "**12 tests across 3 suites** (`nix-unit --flake ./ci#tests` → `13 / 13`) ${marker}\n";
+      claims = 2;
+      failures = 1;
+    };
+    spaced-ratio-after-a-long-arrow-is-refused = {
+      text = "**12 tests across 3 suites** (`nix-unit --flake ./ci#tests` ⟹ `13 / 13`) ${marker}\n";
+      claims = 2;
+      failures = 1;
+    };
+    suite-count-wording-is-refused = {
+      text = "**12 tests across 3 suites**, suite count 4 ${marker}\n";
+      claims = 2;
+      failures = 1;
     };
     claimless-marker-fails = {
       text = "A suite of twelve tests. ${marker}\n";

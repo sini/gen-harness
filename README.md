@@ -101,10 +101,10 @@ nothing else is:
 
 A cell is a `test`-prefixed attribute, counted as nix-unit counts it, and a suite is a top-level
 attribute of the plane. The count reads names only: no test is re-run. The phrase form always reads
-`./ci#tests`; an error-plane figure is written in the ratio form. A marked line is checked whole:
-once the claims are read, any figure left on it (a ratio, a `⇒`, or a number beside "test" or
-"suite", such as `**310** tests`, `35 suites, 476 tests` or `1,234 tests`) refuses the line. So
-does a marked line that states neither form, and a claim on a plane that collects no cells, which is
+`./ci#tests`; an error-plane figure is written in the ratio form. A marked line carries only claims
+this check reads: once the claims are read, any digit left on it refuses the line, whether it is
+another figure (`**310** tests`, `35 suites, 476 tests`, `1,234 tests`) or a sha or a date, so such
+text goes on an unmarked line. A marked line that states neither form is refused too, and so is a claim on a plane that collects no cells, which is
 how a `./ci#testsError` claim reads in a repository with no error plane. The harness's own
 `gen-ci-examples` suite is counted like any other, so a harness change to it moves a marked caller's
 figures at that caller's relock.
