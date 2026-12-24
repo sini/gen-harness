@@ -251,7 +251,15 @@ let
   ) (builtins.attrNames arms);
 in
 {
-  inherit marker;
+  # The arms and their readings, for the harness's own suite (`ci/tests/readme-test-counts.nix`),
+  # which holds each arm by name: the harness README quotes the marker only inside code, so the
+  # harness never builds this check on itself and its arming would otherwise run in no harness CI.
+  inherit
+    marker
+    arms
+    armState
+    armsFailed
+    ;
 
   # The switch the flake module reads: does this tree's README carry the marker outside code. The
   # whole-file `hasInfix` first, so a README that never mentions it pays one linear scan.
@@ -295,15 +303,6 @@ in
       {
         inherit report;
         passAsFile = [ "report" ];
-        passthru = {
-          inherit
-            judge
-            claimsOf
-            markedLines
-            counts
-            failures
-            ;
-        };
       }
       ''
         echo "── ${name}-readme-test-counts ──"
