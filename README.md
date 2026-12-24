@@ -85,6 +85,29 @@ job calling it at the locked harness rev. A repository whose CI is not an evalua
 workflow that calls `evaluators.yml` at any ref, and refuses a declared error plane, whose purpose
 is to run under every evaluator.
 
+`checks.readme-test-counts` holds a README's test counts to the suites, and only where the README
+asks for it. A line of the root `README.md` carrying `<!-- gen:tests -->` states figures this
+check reads, and each must equal what this ci evaluates to. Two forms are read on a marked line, and
+nothing else is:
+
+- `<N> tests across <M> suites` states that `./ci#tests` collects N cells in M suites;
+- `./ci#tests` or `./ci#testsError`, then `⇒`, then `<A>/<B>` states that the named plane collects
+  A cells and B cells. Spaces and backticks around the arrow are allowed, so
+  `` (`nix-unit --flake ./ci#tests` ⇒ `310/310 successful`) `` is one such claim.
+
+```markdown
+**310 tests across 17 suites** (`nix-unit --flake ./ci#tests` ⇒ `310/310 successful`). <!-- gen:tests -->
+```
+
+A cell is a `test`-prefixed attribute, counted as nix-unit counts it, and a suite is a top-level
+attribute of the plane. The count reads names only: no test is re-run. A marked line that states
+neither form is refused, and so is a claim on a plane that collects no cells, which is how a
+`./ci#testsError` claim reads in a repository with no error plane. Put the marker on the line that
+carries the figures, but not at its start: a line opening with `<!--` is an HTML block in CommonMark,
+and the rest of it renders raw. A marker inside a code span or a fenced block is shown, not applied,
+so a README can quote it. A README without the marker gets no such check, so writing the marker is
+the whole opt-in.
+
 `examples/` is held the same way. Each directory under it is declared with the value the suite
 should force, `gen.ci.examples.<dir> = <value>;`, usually the example's `outputs` applied to the
 suite's own library values, so the example runs on the working tree and never on its own lock:

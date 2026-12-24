@@ -28,6 +28,11 @@ let
   # The error-plane declaration: the cells, from the one predicate every reader takes
   # (`error-plane-declared.nix`). Flake-level, so the conditional import below cannot recurse.
   planeDeclared = import ./error-plane-declared.nix testsError;
+  # The README test-count claims (`readme-test-counts.nix`), switched on by the marker's presence in
+  # the caller's README and by nothing else. Flake-level, like `planeDeclared`, so the conditional
+  # import below cannot recurse.
+  readmeTestCounts = import ./readme-test-counts.nix { inherit lib; };
+  readmeMarked = readmeTestCounts.markedIn inputs.self.sourceInfo.outPath;
 
   # The base mdformat plugin set, from the one file that states which plugins are members.
   # What each member defends, and why beautysh is not one, are documented there beside the
@@ -471,6 +476,17 @@ in
         # (`error-plane-check.nix`). A DECLARER only — `planeDeclared`, the flake-level predicate,
         # which the `ci-error` hook below also keys on — because the check builds its evaluator
         # family's engine, and a repository that declares no plane fetches none.
+        # Bound HERE rather than inline at `checks.ci-plane-coverage` because its `leafCount` is the
+        # one statement of nix-unit's count, and `checks.readme-test-counts` reads it too.
+        planeCoverage = import ./ci-plane-coverage.nix {
+          inherit pkgs name testsError;
+          root = inputs.self.sourceInfo.outPath;
+          evaluators = evaluatorsDeclared;
+          # The harness THIS ci is built from, so a caller's `evaluators.yml@<sha>` is held to it.
+          # `genInputs` is the harness flake's own inputs, whose `self` is the locked gen-harness.
+          harnessRev = genInputs.self.sourceInfo.rev or null;
+        };
+
         errorPlane = import ./error-plane-check.nix {
           inherit
             pkgs
@@ -489,7 +505,23 @@ in
         # `nix flake check` forcing it refuses every non-declarer ("accessed but has no value
         # defined"). A conditional import adds the definition or nothing; the condition reads the
         # flake-level `testsError`, never this module's own arguments, so it cannot recurse.
-        imports = lib.optional planeDeclared { checks.tests-error = errorPlane.tests-error; };
+        imports =
+          lib.optional planeDeclared { checks.tests-error = errorPlane.tests-error; }
+          # `checks.readme-test-counts` for a README carrying `<!-- gen:tests -->`, and no such name
+          # for any other, by the same construction and for the same reason. The count is nix-unit's,
+          # through `ci-plane-coverage`'s `leafCount`, so there is one statement of it.
+          ++ lib.optional readmeMarked {
+            checks.readme-test-counts = readmeTestCounts.check {
+              inherit
+                pkgs
+                name
+                tests
+                testsError
+                ;
+              root = inputs.self.sourceInfo.outPath;
+              inherit (planeCoverage) leafCount;
+            };
+          };
 
         legacyPackages.evaluators = import ./evaluators.nix { inherit pkgs system genInputs; };
 
@@ -632,14 +664,7 @@ in
           foreign = rsForeign;
         };
 
-        checks.ci-plane-coverage = import ./ci-plane-coverage.nix {
-          inherit pkgs name testsError;
-          root = inputs.self.sourceInfo.outPath;
-          evaluators = evaluatorsDeclared;
-          # The harness THIS ci is built from, so a caller's `evaluators.yml@<sha>` is held to it.
-          # `genInputs` is the harness flake's own inputs, whose `self` is the locked gen-harness.
-          harnessRev = genInputs.self.sourceInfo.rev or null;
-        };
+        checks.ci-plane-coverage = planeCoverage;
 
         # A member's `ci/` never tests a PUBLISHED COPY OF ITSELF. Bound in the `let` above because
         # `relock` runs the same predicate on the tree it produces; the file holds the ruling, the

@@ -1,0 +1,300 @@
+# Oracle for a README's TEST-COUNT CLAIMS: a line marked `<!-- gen:tests -->` states the figures
+# its own `./ci#tests` (and `./ci#testsError`) evaluate to.
+#
+# WHY. A README's "N tests across M suites" is a measurement pinned at the revision it was written
+# at, and nothing re-reads it when a suite gains a cell. Four of twelve library READMEs had drifted
+# when they were last read by hand. The figures are already in the evaluation this ci performs, so
+# the claim is held to them instead of to the next reader's patience.
+#
+# OPT-IN BY THE MARKER, and that is the whole switch: a README without one gets no
+# `checks.readme-test-counts` at all (`flakeModule.nix`, the conditional import beside
+# `checks.tests-error`), so a library that has not written the marker is unaffected. A marked line
+# that states nothing this check reads is REFUSED rather than passed, since a marker over prose the
+# grammar does not reach would be a green with no subject.
+#
+# THE GRAMMAR, two claim forms read on each marked line and nothing else:
+#   · `<N> tests across <M> suites` (singular `test`, `suite` too) states that `./ci#tests` collects
+#     N cells in M suites.
+#   · `./ci#tests` or `./ci#testsError`, then `⇒`, then `<A>/<B>`, with spaces and backticks allowed
+#     around the arrow, states that the named plane collects A cells and B cells — nix-unit's
+#     `passed/total`, both halves held. `` `nix-unit --flake ./ci#tests` ⇒ `310/310 successful` ``
+#     reads as one such claim.
+# A form the grammar does not match is prose, and prose is not checked: digits with separators
+# (`1,234`), a count in words, or a figure on the line below the marker. Put the marker on the line
+# that carries the figures, anywhere but at its very start — a line opening with `<!--` starts a
+# CommonMark HTML block and renders the rest of the line raw. A marker inside code is shown, not
+# applied: inside a fenced block (a line opening with ``` or ~~~ toggles one, up to three spaces in)
+# or inside a code span (found by backtick parity, so a double-backtick span holding a single
+# backtick is read approximately), the line is prose.
+#
+# THE COUNT IS NIX-UNIT'S, from `ci-plane-coverage.nix`'s `leafCount` (handed in, one statement of
+# the rule): `test`-prefixed attributes, recursively, without forcing a cell body. A suite is a
+# top-level attribute of the plane. So the cell counts what `nix-unit --flake ./ci#tests` reports and
+# re-runs no test. A cell named without the `test` prefix is asserted by `checks.default` and
+# invisible to nix-unit; it is not counted here either.
+#
+# ★ A CLAIM ON A PLANE THAT COLLECTS 0 CELLS IS REFUSED, `0/0` included: that is nix-unit's false
+# pass, and a README stating it would hold this check to it. It is also how a claim on
+# `./ci#testsError` reads in a repository that declares no error plane.
+#
+# ARMING. The judge is run every time over synthetic counts and seeded lines, disjoint from the live
+# README: a right claim must pass, each perturbed figure and a claimless marked line must fail. An
+# arm that stops firing reds the check, so a parser that no longer matches cannot read as a pass.
+{ lib }:
+let
+  marker = "<!-- gen:tests -->";
+  inherit (import ./prelude.nix) hasInfix;
+
+  # A line with its inline code spans removed: the pieces between backticks, by parity.
+  outsideCode =
+    s:
+    lib.concatStrings (
+      lib.imap0 (i: p: if lib.mod i 2 == 0 then p else "") (
+        builtins.filter builtins.isString (builtins.split "`" s)
+      )
+    );
+  isFence = s: builtins.match "[ ]{0,3}(```|~~~).*" s != null;
+
+  # (1-based line number, text) of every line carrying the marker OUTSIDE CODE. A marker inside a
+  # code span or a fenced block is shown, not applied — it renders as text, and a README documenting
+  # the marker (this repository's own) must not arm the check by quoting it.
+  markedLines =
+    text:
+    let
+      lines = builtins.filter builtins.isString (builtins.split "\n" text);
+      step =
+        acc: t:
+        let
+          n = acc.n + 1;
+        in
+        if isFence t then
+          acc
+          // {
+            inherit n;
+            fenced = !acc.fenced;
+          }
+        else
+          acc
+          // {
+            inherit n;
+            marked =
+              acc.marked
+              ++ lib.optional (!acc.fenced && hasInfix marker (outsideCode t)) {
+                line = n;
+                text = t;
+              };
+          };
+    in
+    (builtins.foldl' step {
+      n = 0;
+      fenced = false;
+      marked = [ ];
+    } lines).marked;
+
+  matches = re: s: builtins.filter builtins.isList (builtins.split re s);
+
+  phraseRe = "([0-9]+) tests? across ([0-9]+) suites?";
+  ratioRe = "\\./ci#(testsError|tests)[` ]*⇒[` ]*([0-9]+)/([0-9]+)";
+
+  # Every claim one line makes: { plane; what = "cells" | "suites"; stated; form; }.
+  claimsOf =
+    s:
+    lib.concatMap (m: [
+      {
+        plane = "tests";
+        what = "cells";
+        stated = lib.toIntBase10 (builtins.elemAt m 0);
+        form = "`${builtins.elemAt m 0} tests across ${builtins.elemAt m 1} suites`";
+      }
+      {
+        plane = "tests";
+        what = "suites";
+        stated = lib.toIntBase10 (builtins.elemAt m 1);
+        form = "`${builtins.elemAt m 0} tests across ${builtins.elemAt m 1} suites`";
+      }
+    ]) (matches phraseRe s)
+    ++ lib.concatMap (
+      m:
+      let
+        plane = builtins.elemAt m 0;
+        form = "`./ci#${plane}` ⇒ `${builtins.elemAt m 1}/${builtins.elemAt m 2}`";
+      in
+      map (half: {
+        inherit plane form;
+        what = "cells";
+        stated = lib.toIntBase10 half;
+      }) (lib.sublist 1 2 m)
+    ) (matches ratioRe s);
+
+  # The failures one README text has against `counts` = { <plane> = { cells; suites; }; }.
+  judge =
+    counts: text:
+    lib.concatMap (
+      l:
+      let
+        claims = claimsOf l.text;
+        at = "README.md:${toString l.line}";
+      in
+      if claims == [ ] then
+        [
+          "${at} carries ${marker} but no claim this check reads. Write `<N> tests across <M> suites` or `./ci#tests` ⇒ `<N>/<N>` on that line, or remove the marker."
+        ]
+      else
+        lib.concatMap (
+          c:
+          let
+            actual = counts.${c.plane}.${c.what};
+            cells = counts.${c.plane}.cells;
+          in
+          if cells == 0 then
+            [
+              "${at} states ${c.form}, but ./ci#${c.plane} collects 0 test-prefixed cells; a claim on an empty plane is nix-unit's 0/0 false pass. Remove the claim, or declare the plane's cells."
+            ]
+          else if c.stated != actual then
+            [
+              "${at} states ${toString c.stated} ${c.what} for ./ci#${c.plane} (${c.form}); it evaluates to ${toString actual}. Write ${toString actual}."
+            ]
+          else
+            [ ]
+        ) claims
+    ) (markedLines text);
+
+  countsOf = leafCount: plane: {
+    cells = leafCount plane;
+    suites = builtins.length (builtins.attrNames plane);
+  };
+
+  # ── ARMING: synthetic counts and seeded lines, disjoint from the live README ──
+  armCounts = {
+    tests = {
+      cells = 12;
+      suites = 3;
+    };
+    testsError = {
+      cells = 4;
+      suites = 1;
+    };
+  };
+  arms = {
+    right-claims-pass = {
+      text = "x\nIt runs **12 tests across 3 suites** (`nix-unit --flake ./ci#tests` ⇒ `12/12 successful`; `./ci#testsError` ⇒ `4/4`). ${marker}\n";
+      fails = false;
+    };
+    unmarked-line-is-prose = {
+      text = "**99 tests across 99 suites** (`./ci#tests` ⇒ `99/99`)\n";
+      fails = false;
+    };
+    quoted-marker-is-prose = {
+      text = "Write `${marker}` on the line: **99 tests across 99 suites**.\n```markdown\n**99 tests across 99 suites** ${marker}\n```\n";
+      fails = false;
+    };
+    marker-after-a-fence-applies = {
+      text = "```\nx\n```\n**99 tests across 3 suites** ${marker}\n";
+      fails = true;
+    };
+    perturbed-cell-count-fails = {
+      text = "**13 tests across 3 suites** ${marker}\n";
+      fails = true;
+    };
+    perturbed-suite-count-fails = {
+      text = "**12 tests across 4 suites** ${marker}\n";
+      fails = true;
+    };
+    perturbed-ratio-total-fails = {
+      text = "`./ci#tests` ⇒ `12/13 successful` ${marker}\n";
+      fails = true;
+    };
+    perturbed-error-plane-fails = {
+      text = "`./ci#testsError` ⇒ `5/5` ${marker}\n";
+      fails = true;
+    };
+    claimless-marker-fails = {
+      text = "A suite of twelve tests. ${marker}\n";
+      fails = true;
+    };
+    # A repository that declares no error plane, claiming the `0/0` nix-unit would print.
+    empty-plane-claim-fails = {
+      counts = armCounts // {
+        testsError = {
+          cells = 0;
+          suites = 0;
+        };
+      };
+      text = "`./ci#testsError` ⇒ `0/0` ${marker}\n";
+      fails = true;
+    };
+  };
+  armState = lib.mapAttrs (_: a: judge (a.counts or armCounts) a.text != [ ]) arms;
+  armsFailed = builtins.filter (k: armState.${k} != arms.${k}.fails) (builtins.attrNames arms);
+in
+{
+  inherit marker;
+
+  # The switch the flake module reads: does this tree's README carry the marker outside code. The
+  # whole-file `hasInfix` first, so a README that never mentions it pays one linear scan.
+  markedIn =
+    root:
+    let
+      readme = root + "/README.md";
+      text = builtins.readFile readme;
+    in
+    builtins.pathExists readme && hasInfix marker text && markedLines text != [ ];
+
+  check =
+    {
+      pkgs,
+      name,
+      root,
+      tests,
+      testsError,
+      leafCount,
+    }:
+    let
+      text = builtins.readFile (root + "/README.md");
+      counts = {
+        tests = countsOf leafCount tests;
+        testsError = countsOf leafCount testsError;
+      };
+      failures = judge counts text;
+      allOk = failures == [ ] && armsFailed == [ ];
+      report = builtins.toJSON {
+        inherit counts allOk;
+        lines = map (l: {
+          inherit (l) line;
+          claims = claimsOf l.text;
+        }) (markedLines text);
+        inherit failures;
+        arming = armState;
+        armsFailed = armsFailed;
+      };
+    in
+    pkgs.runCommand "${name}-readme-test-counts"
+      {
+        inherit report;
+        passAsFile = [ "report" ];
+        passthru = {
+          inherit
+            judge
+            claimsOf
+            markedLines
+            counts
+            failures
+            ;
+        };
+      }
+      ''
+        echo "── ${name}-readme-test-counts ──"
+        cat "$reportPath"
+        echo
+        ${lib.optionalString (!allOk) ''
+          echo "README TEST COUNTS — ${toString (builtins.length failures)} claim(s) disagree with this ci's evaluation:" >&2
+          ${lib.concatMapStrings (f: "echo ${lib.escapeShellArg f} >&2\n") failures}
+          ${lib.concatMapStrings (
+            k:
+            "echo ${lib.escapeShellArg "arming ${k}: the judge no longer discriminates the state its seed encodes; repair the predicate, never the seed."} >&2\n"
+          ) armsFailed}
+          exit 1
+        ''}
+        cp "$reportPath" "$out"
+      '';
+}
