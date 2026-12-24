@@ -301,6 +301,13 @@ let
       claims = 2;
       failures = 1;
     };
+    # The pairing itself: a double-backtick span does not close on the single backtick inside it, so
+    # the marker between the span and a later `c` is outside code. Pairing on any run hides it.
+    code-span-does-not-close-on-a-shorter-run = {
+      text = "Quote `` a ` b ``: **99 tests across 3 suites** ${marker} `c`\n";
+      claims = 2;
+      failures = 1;
+    };
     perturbed-cell-count-fails = {
       text = "**13 tests across 3 suites** ${marker}\n";
       claims = 2;
