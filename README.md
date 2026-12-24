@@ -100,13 +100,21 @@ nothing else is:
 ```
 
 A cell is a `test`-prefixed attribute, counted as nix-unit counts it, and a suite is a top-level
-attribute of the plane. The count reads names only: no test is re-run. A marked line that states
-neither form is refused, and so is a claim on a plane that collects no cells, which is how a
-`./ci#testsError` claim reads in a repository with no error plane. Put the marker on the line that
-carries the figures, but not at its start: a line opening with `<!--` is an HTML block in CommonMark,
-and the rest of it renders raw. A marker inside a code span or a fenced block is shown, not applied,
-so a README can quote it. A README without the marker gets no such check, so writing the marker is
-the whole opt-in.
+attribute of the plane. The count reads names only: no test is re-run. The phrase form always reads
+`./ci#tests`; an error-plane figure is written in the ratio form. A marked line is checked whole:
+once the claims are read, any figure left on it (a ratio, a `⇒`, or a number beside "test" or
+"suite", such as `**310** tests`, `35 suites, 476 tests` or `1,234 tests`) refuses the line. So
+does a marked line that states neither form, and a claim on a plane that collects no cells, which is
+how a `./ci#testsError` claim reads in a repository with no error plane. The harness's own
+`gen-ci-examples` suite is counted like any other, so a harness change to it moves a marked caller's
+figures at that caller's relock.
+
+Put the marker on the line that carries the figures, but not at its start: a line opening with
+`<!--` is an HTML block in CommonMark, and the rest of it renders raw. A marker inside a code span
+or a fenced block is shown, not applied, so a README can quote it; spans and fences are paired as
+CommonMark pairs them. A marker in an indented code block or a multi-line HTML comment is applied,
+and the quoted line is judged. A README without the marker gets no such check, so writing the marker
+is the whole opt-in.
 
 `examples/` is held the same way. Each directory under it is declared with the value the suite
 should force, `gen.ci.examples.<dir> = <value>;`, usually the example's `outputs` applied to the

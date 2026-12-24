@@ -19,8 +19,11 @@
 #     around the arrow, states that the named plane collects A cells and B cells — nix-unit's
 #     `passed/total`, both halves held. `` `nix-unit --flake ./ci#tests` ⇒ `310/310 successful` ``
 #     reads as one such claim.
-# A form the grammar does not match is not read: a count in words, or a figure on the line below the
-# marker. Digits with separators (`1,234`) are refused, never read as their tail. Put the marker on the line
+# A marked line is checked WHOLE: once the spans the two forms read are removed, a figure-shaped
+# fragment left on it (a ratio, a `⇒`, or a digit run beside `test`/`suite`) refuses the line, so a
+# bold split (`**310** tests`), another arrow, another command or another word order cannot sit
+# unread beside a read claim. Digits with separators (`1,234`) are refused the same way, never read
+# as their tail. What stays unread is a count in words and a figure on another line. Put the marker on the line
 # that carries the figures, anywhere but at its very start — a line opening with `<!--` starts a
 # CommonMark HTML block and renders the rest of the line raw. A marker inside code is shown, not
 # applied: inside a fenced block (closed only by a run of its own character at least as long as its
@@ -154,7 +157,24 @@ let
   phraseRe = "(^|[^0-9,.])([0-9]+) tests? across ([0-9]+) suites?";
   ratioRe = "\\./ci#(testsError|tests)[` ]*⇒[` ]*([0-9]+)/([0-9]+)";
 
-  # Every claim one line makes: { plane; what = "cells" | "suites"; stated; form; }.
+  # What a line holds once every span the two forms read is removed, and the first figure-shaped
+  # fragment left in it: a ratio, an arrow, or a digit run beside `test`/`suite` either way round.
+  # A marked line with such a residue is refused (gen-scope's unconsumed-span rule, per line).
+  residueOf =
+    s:
+    let
+      strip = re: t: lib.concatStrings (builtins.filter builtins.isString (builtins.split re t));
+    in
+    strip ratioRe (strip phraseRe s);
+  unreadRe = "([0-9]+/[0-9]+|⇒|[0-9][*_ ]*(tests?|suites?)|(tests?|suites?)[*_ ]*[0-9])";
+  unreadIn =
+    s:
+    let
+      hits = matches unreadRe (residueOf s);
+    in
+    if hits == [ ] then null else builtins.head (builtins.head hits);
+
+  # Every claim one line makes: { plane; what = "cells" | "suites"; stated; form; note; }.
   claimsOf =
     s:
     lib.concatMap (m: [
@@ -163,12 +183,14 @@ let
         what = "cells";
         stated = lib.toIntBase10 (builtins.elemAt m 1);
         form = "`${builtins.elemAt m 1} tests across ${builtins.elemAt m 2} suites`";
+        note = "; the phrase form always reads ./ci#tests";
       }
       {
         plane = "tests";
         what = "suites";
         stated = lib.toIntBase10 (builtins.elemAt m 2);
         form = "`${builtins.elemAt m 1} tests across ${builtins.elemAt m 2} suites`";
+        note = "; the phrase form always reads ./ci#tests";
       }
     ]) (matches phraseRe s)
     ++ lib.concatMap (
@@ -179,6 +201,7 @@ let
       in
       map (half: {
         inherit plane form;
+        note = "";
         what = "cells";
         stated = lib.toIntBase10 half;
       }) (lib.sublist 1 2 m)
@@ -192,29 +215,34 @@ let
       let
         claims = claimsOf l.text;
         at = "README.md:${toString l.line}";
+        unread = unreadIn l.text;
       in
-      if claims == [ ] then
-        [
-          "${at} carries ${marker} but no claim this check reads. Write `<N> tests across <M> suites` or `./ci#tests` ⇒ `<N>/<N>` on that line, or remove the marker."
-        ]
-      else
-        lib.concatMap (
-          c:
-          let
-            actual = counts.${c.plane}.${c.what};
-            cells = counts.${c.plane}.cells;
-          in
-          if cells == 0 then
-            [
-              "${at} states ${c.form}, but ./ci#${c.plane} collects 0 test-prefixed cells; a claim on an empty plane is nix-unit's 0/0 false pass. Remove the claim, or declare the plane's cells."
-            ]
-          else if c.stated != actual then
-            [
-              "${at} states ${toString c.stated} ${c.what} for ./ci#${c.plane} (${c.form}); it evaluates to ${toString actual}. Write ${toString actual}."
-            ]
-          else
-            [ ]
-        ) claims
+      lib.optional (unread != null)
+        "${at} carries ${marker} and a figure this check does not read (`${unread}`). Write it in one of the two claim forms, or move it off the marked line; a marked line is checked whole or not at all."
+      ++ (
+        if claims == [ ] then
+          [
+            "${at} carries ${marker} but no claim this check reads. Write `<N> tests across <M> suites` or `./ci#tests` ⇒ `<N>/<N>` on that line, or remove the marker."
+          ]
+        else
+          lib.concatMap (
+            c:
+            let
+              actual = counts.${c.plane}.${c.what};
+              cells = counts.${c.plane}.cells;
+            in
+            if cells == 0 then
+              [
+                "${at} states ${c.form}, but ./ci#${c.plane} collects 0 test-prefixed cells; a claim on an empty plane is nix-unit's 0/0 false pass. Remove the claim, or declare the plane's cells."
+              ]
+            else if c.stated != actual then
+              [
+                "${at} states ${toString c.stated} ${c.what} for ./ci#${c.plane} (${c.form}${c.note}); it evaluates to ${toString actual}. Write ${toString actual}."
+              ]
+            else
+              [ ]
+          ) claims
+      )
     ) (markedLines text);
 
   countsOf = leafCount: plane: {
@@ -293,11 +321,40 @@ let
       claims = 2;
       failures = 2;
     };
-    # `1,012` must not be read as 12: the phrase is anchored on a non-digit, non-separator boundary.
+    # `1,012` must not be read as 12: the phrase is anchored on a non-digit, non-separator boundary,
+    # and the unread `012 tests` is then refused beside the claimless marker.
     thousands-separator-is-not-read-as-its-tail = {
       text = "**1,012 tests across 3 suites** ${marker}\n";
       claims = 0;
+      failures = 2;
+    };
+    # A figure the grammar does not read, beside one it does, is refused: otherwise the read claim
+    # passes and the unread one drifts on a line the author believes is checked.
+    unread-bold-split-figure-is-refused = {
+      text = "**12** tests across **4** suites (`nix-unit --flake ./ci#tests` ⇒ `12/12 successful`) ${marker}\n";
+      claims = 2;
       failures = 1;
+    };
+    unread-other-arrow-is-refused = {
+      text = "**12 tests across 3 suites** (`nix-unit --flake ./ci#tests` → `13/13 successful`) ${marker}\n";
+      claims = 2;
+      failures = 1;
+    };
+    unread-ci-command-ratio-is-refused = {
+      text = "12 tests across 3 suites (`nix develop ./ci --command ci` ⇒ `13/13 successful`) ${marker}\n";
+      claims = 2;
+      failures = 1;
+    };
+    unread-suites-first-order-is-refused = {
+      text = "3 suites, 12 tests (`nix-unit --flake ./ci#tests` ⇒ `12/12 successful`) ${marker}\n";
+      claims = 2;
+      failures = 1;
+    };
+    # The refusal's reach: digits that are not beside `test`/`suite`, a ratio or an arrow are prose.
+    bare-numbers-beside-a-right-claim-pass = {
+      text = "**12 tests across 3 suites**, measured at 7d85bce on 2026-12-24 ${marker}\n";
+      claims = 2;
+      failures = 0;
     };
     claimless-marker-fails = {
       text = "A suite of twelve tests. ${marker}\n";
