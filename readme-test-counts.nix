@@ -310,12 +310,17 @@ in
         cat "$reportPath"
         echo
         ${lib.optionalString (!allOk) ''
-          echo "README TEST COUNTS — ${toString (builtins.length failures)} claim(s) disagree with this ci's evaluation:" >&2
-          ${lib.concatMapStrings (f: "echo ${lib.escapeShellArg f} >&2\n") failures}
-          ${lib.concatMapStrings (
-            k:
-            "echo ${lib.escapeShellArg "arming ${k}: the judge no longer discriminates the state its seed encodes; repair the predicate, never the seed."} >&2\n"
-          ) armsFailed}
+          ${lib.optionalString (failures != [ ]) ''
+            echo "README TEST COUNTS — ${toString (builtins.length failures)} claim(s) disagree with this ci's evaluation:" >&2
+            ${lib.concatMapStrings (f: "echo ${lib.escapeShellArg f} >&2\n") failures}
+          ''}
+          ${lib.optionalString (armsFailed != [ ]) ''
+            echo "README TEST COUNTS — ARMING: ${toString (builtins.length armsFailed)} seeded arm(s) stopped firing:" >&2
+            ${lib.concatMapStrings (
+              k:
+              "echo ${lib.escapeShellArg "arming ${k}: the judge no longer discriminates the state its seed encodes; repair the predicate, never the seed."} >&2\n"
+            ) armsFailed}
+          ''}
           exit 1
         ''}
         cp "$reportPath" "$out"
