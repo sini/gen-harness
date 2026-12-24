@@ -19,8 +19,8 @@
 #     around the arrow, states that the named plane collects A cells and B cells — nix-unit's
 #     `passed/total`, both halves held. `` `nix-unit --flake ./ci#tests` ⇒ `310/310 successful` ``
 #     reads as one such claim.
-# A form the grammar does not match is prose, and prose is not checked: digits with separators
-# (`1,234`), a count in words, or a figure on the line below the marker. Put the marker on the line
+# A form the grammar does not match is not read: a count in words, or a figure on the line below the
+# marker. Digits with separators (`1,234`) are refused, never read as their tail. Put the marker on the line
 # that carries the figures, anywhere but at its very start — a line opening with `<!--` starts a
 # CommonMark HTML block and renders the rest of the line raw. A marker inside code is shown, not
 # applied: inside a fenced block (a line opening with ``` or ~~~ toggles one, up to three spaces in)
@@ -94,7 +94,9 @@ let
 
   matches = re: s: builtins.filter builtins.isList (builtins.split re s);
 
-  phraseRe = "([0-9]+) tests? across ([0-9]+) suites?";
+  # The leading group is a BOUNDARY, not a figure: a digit run preceded by a digit, `,` or `.` is the
+  # tail of a larger number (`1,012`), and reading it would take the tail for the count.
+  phraseRe = "(^|[^0-9,.])([0-9]+) tests? across ([0-9]+) suites?";
   ratioRe = "\\./ci#(testsError|tests)[` ]*⇒[` ]*([0-9]+)/([0-9]+)";
 
   # Every claim one line makes: { plane; what = "cells" | "suites"; stated; form; }.
@@ -104,14 +106,14 @@ let
       {
         plane = "tests";
         what = "cells";
-        stated = lib.toIntBase10 (builtins.elemAt m 0);
-        form = "`${builtins.elemAt m 0} tests across ${builtins.elemAt m 1} suites`";
+        stated = lib.toIntBase10 (builtins.elemAt m 1);
+        form = "`${builtins.elemAt m 1} tests across ${builtins.elemAt m 2} suites`";
       }
       {
         plane = "tests";
         what = "suites";
-        stated = lib.toIntBase10 (builtins.elemAt m 1);
-        form = "`${builtins.elemAt m 0} tests across ${builtins.elemAt m 1} suites`";
+        stated = lib.toIntBase10 (builtins.elemAt m 2);
+        form = "`${builtins.elemAt m 1} tests across ${builtins.elemAt m 2} suites`";
       }
     ]) (matches phraseRe s)
     ++ lib.concatMap (
@@ -217,6 +219,12 @@ let
       text = "`./ci#testsError` ⇒ `5/5` ${marker}\n";
       claims = 2;
       failures = 2;
+    };
+    # `1,012` must not be read as 12: the phrase is anchored on a non-digit, non-separator boundary.
+    thousands-separator-is-not-read-as-its-tail = {
+      text = "**1,012 tests across 3 suites** ${marker}\n";
+      claims = 0;
+      failures = 1;
     };
     claimless-marker-fails = {
       text = "A suite of twelve tests. ${marker}\n";
