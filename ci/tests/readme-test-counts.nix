@@ -28,7 +28,7 @@ in
       # this figure sees the deletion.
       test-the-arm-set-holds-its-census = {
         expr = builtins.length (builtins.attrNames rtc.arms);
-        expected = 11;
+        expected = 14;
       };
     };
 }

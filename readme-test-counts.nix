@@ -23,9 +23,11 @@
 # marker. Digits with separators (`1,234`) are refused, never read as their tail. Put the marker on the line
 # that carries the figures, anywhere but at its very start — a line opening with `<!--` starts a
 # CommonMark HTML block and renders the rest of the line raw. A marker inside code is shown, not
-# applied: inside a fenced block (a line opening with ``` or ~~~ toggles one, up to three spaces in)
-# or inside a code span (found by backtick parity, so a double-backtick span holding a single
-# backtick is read approximately), the line is prose.
+# applied: inside a fenced block (closed only by a run of its own character at least as long as its
+# opener) or inside a code span (backtick runs paired by equal length, within the line), the line is
+# prose. Two code regions are NOT recognised, and a marker in them is applied: an indented code
+# block, and a multi-line HTML comment. The quoted line is then judged, so the error is a red, never
+# a silent skip.
 #
 # THE COUNT IS NIX-UNIT'S, from `ci-plane-coverage.nix`'s `leafCount` (handed in, one statement of
 # the rule): `test`-prefixed attributes, recursively, without forcing a cell body. A suite is a
@@ -46,15 +48,61 @@ let
   marker = "<!-- gen:tests -->";
   inherit (import ./prelude.nix) hasInfix;
 
-  # A line with its inline code spans removed: the pieces between backticks, by parity.
+  # A line with its inline code spans removed. As CommonMark pairs them: a run of n backticks opens a
+  # span only if a later run of exactly n closes it, and everything between is code; a run with no
+  # partner is literal. Spans are paired within the line, which is where a marker has to sit.
   outsideCode =
     s:
-    lib.concatStrings (
-      lib.imap0 (i: p: if lib.mod i 2 == 0 then p else "") (
-        builtins.filter builtins.isString (builtins.split "`" s)
-      )
-    );
-  isFence = s: builtins.match "[ ]{0,3}(```|~~~).*" s != null;
+    let
+      pieces = map (
+        p: if builtins.isList p then { run = builtins.stringLength (builtins.head p); } else { text = p; }
+      ) (builtins.split "(`+)" s);
+      n = builtins.length pieces;
+      closer =
+        i: len:
+        lib.findFirst (j: (builtins.elemAt pieces j).run or 0 == len) null (lib.range (i + 1) (n - 1));
+      go =
+        i:
+        if i >= n then
+          ""
+        else
+          let
+            p = builtins.elemAt pieces i;
+            j = closer i p.run;
+          in
+          if p ? text then
+            p.text + go (i + 1)
+          else if j == null then
+            go (i + 1)
+          else
+            go (j + 1);
+    in
+    go 0;
+
+  # A fence opener: up to three spaces, then three or more of one fence character, then the info
+  # string, which for a backtick fence may hold no backtick. It closes only on a run of the SAME
+  # character at least as long, with nothing after it but whitespace.
+  fenceOpen =
+    t:
+    let
+      m = builtins.match "[ ]{0,3}(`{3,}|~{3,})(.*)" t;
+      run = builtins.head m;
+      ch = builtins.substring 0 1 run;
+    in
+    if m == null || (ch == "`" && hasInfix "`" (builtins.elemAt m 1)) then
+      null
+    else
+      {
+        inherit ch;
+        len = builtins.stringLength run;
+      };
+  fenceCloses =
+    f: t:
+    let
+      m = builtins.match "[ ]{0,3}(`{3,}|~{3,})[ \t\r]*" t;
+      run = builtins.head m;
+    in
+    m != null && builtins.substring 0 1 run == f.ch && builtins.stringLength run >= f.len;
 
   # (1-based line number, text) of every line carrying the marker OUTSIDE CODE. A marker inside a
   # code span or a fenced block is shown, not applied — it renders as text, and a README documenting
@@ -67,12 +115,19 @@ let
         acc: t:
         let
           n = acc.n + 1;
+          opened = fenceOpen t;
         in
-        if isFence t then
+        if acc.fence != null then
           acc
           // {
             inherit n;
-            fenced = !acc.fenced;
+            fence = if fenceCloses acc.fence t then null else acc.fence;
+          }
+        else if opened != null then
+          acc
+          // {
+            inherit n;
+            fence = opened;
           }
         else
           acc
@@ -80,7 +135,7 @@ let
             inherit n;
             marked =
               acc.marked
-              ++ lib.optional (!acc.fenced && hasInfix marker (outsideCode t)) {
+              ++ lib.optional (hasInfix marker (outsideCode t)) {
                 line = n;
                 text = t;
               };
@@ -88,7 +143,7 @@ let
     in
     (builtins.foldl' step {
       n = 0;
-      fenced = false;
+      fence = null;
       marked = [ ];
     } lines).marked;
 
@@ -197,6 +252,24 @@ let
     };
     marker-after-a-fence-applies = {
       text = "```\nx\n```\n**99 tests across 3 suites** ${marker}\n";
+      claims = 2;
+      failures = 1;
+    };
+    # A fence closes only on its own character, in a run at least as long as its opener's.
+    longer-fence-holds-a-shorter-run = {
+      text = "````markdown\n```\n````\n**99 tests across 3 suites** ${marker}\n";
+      claims = 2;
+      failures = 1;
+    };
+    tilde-fence-is-not-closed-by-backticks = {
+      text = "~~~\n```\n~~~\n**99 tests across 3 suites** ${marker}\n";
+      claims = 2;
+      failures = 1;
+    };
+    # A code span pairs backtick runs of equal length; a lone backtick inside a double-backtick span
+    # is code, and the marker after the span is applied.
+    code-span-pairs-equal-runs = {
+      text = "Quote with `` ` ``: **99 tests across 3 suites** ${marker}\n";
       claims = 2;
       failures = 1;
     };
