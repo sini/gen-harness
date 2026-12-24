@@ -38,8 +38,9 @@
 # `./ci#testsError` reads in a repository that declares no error plane.
 #
 # ARMING. The judge is run every time over synthetic counts and seeded lines, disjoint from the live
-# README: a right claim must pass, each perturbed figure and a claimless marked line must fail. An
-# arm that stops firing reds the check, so a parser that no longer matches cannot read as a pass.
+# README: a right claim must pass, each perturbed figure and a claimless marked line must fail, and
+# each arm must read exactly the claims its seed writes. An arm that stops firing reds the check, so a
+# parser that no longer matches cannot read as a pass.
 { lib }:
 let
   marker = "<!-- gen:tests -->";
@@ -175,42 +176,52 @@ let
       suites = 1;
     };
   };
+  # Each arm states the claims its seed writes and the failures they must produce.
   arms = {
     right-claims-pass = {
       text = "x\nIt runs **12 tests across 3 suites** (`nix-unit --flake ./ci#tests` ⇒ `12/12 successful`; `./ci#testsError` ⇒ `4/4`). ${marker}\n";
-      fails = false;
+      claims = 6;
+      failures = 0;
     };
     unmarked-line-is-prose = {
       text = "**99 tests across 99 suites** (`./ci#tests` ⇒ `99/99`)\n";
-      fails = false;
+      claims = 0;
+      failures = 0;
     };
     quoted-marker-is-prose = {
       text = "Write `${marker}` on the line: **99 tests across 99 suites**.\n```markdown\n**99 tests across 99 suites** ${marker}\n```\n";
-      fails = false;
+      claims = 0;
+      failures = 0;
     };
     marker-after-a-fence-applies = {
       text = "```\nx\n```\n**99 tests across 3 suites** ${marker}\n";
-      fails = true;
+      claims = 2;
+      failures = 1;
     };
     perturbed-cell-count-fails = {
       text = "**13 tests across 3 suites** ${marker}\n";
-      fails = true;
+      claims = 2;
+      failures = 1;
     };
     perturbed-suite-count-fails = {
       text = "**12 tests across 4 suites** ${marker}\n";
-      fails = true;
+      claims = 2;
+      failures = 1;
     };
     perturbed-ratio-total-fails = {
       text = "`./ci#tests` ⇒ `12/13 successful` ${marker}\n";
-      fails = true;
+      claims = 2;
+      failures = 1;
     };
     perturbed-error-plane-fails = {
       text = "`./ci#testsError` ⇒ `5/5` ${marker}\n";
-      fails = true;
+      claims = 2;
+      failures = 2;
     };
     claimless-marker-fails = {
       text = "A suite of twelve tests. ${marker}\n";
-      fails = true;
+      claims = 0;
+      failures = 1;
     };
     # A repository that declares no error plane, claiming the `0/0` nix-unit would print.
     empty-plane-claim-fails = {
@@ -221,11 +232,23 @@ let
         };
       };
       text = "`./ci#testsError` ⇒ `0/0` ${marker}\n";
-      fails = true;
+      claims = 2;
+      failures = 2;
     };
   };
-  armState = lib.mapAttrs (_: a: judge (a.counts or armCounts) a.text != [ ]) arms;
-  armsFailed = builtins.filter (k: armState.${k} != arms.${k}.fails) (builtins.attrNames arms);
+  # Each arm is held to the claims READ as well as the failures found: a form whose pattern stops
+  # matching turns a mismatch into a claimless marker, which still fails, so a failure count alone
+  # cannot see a dead pattern.
+  armState = lib.mapAttrs (_: a: {
+    claims = builtins.length (lib.concatMap (l: claimsOf l.text) (markedLines a.text));
+    failures = builtins.length (judge (a.counts or armCounts) a.text);
+  }) arms;
+  armsFailed = builtins.filter (
+    k:
+    armState.${k} != {
+      inherit (arms.${k}) claims failures;
+    }
+  ) (builtins.attrNames arms);
 in
 {
   inherit marker;
