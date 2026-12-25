@@ -26,6 +26,8 @@
 # text and cannot be pointed here; `ci-error` is its counterpart and this file supplies only its
 # cells. The option and the hook were stated here once, in ten repositories at once, and drifted.
 #
+# Both standalone commands use nix-unit's linked evaluator. For per-evaluator gates,
+# run bare ci (checks.default) and ci --tests-error with each family's nix.
 #   nix-unit --flake ./ci#tests        # the suites
 #   nix-unit --flake ./ci#testsError   # these cells
 {

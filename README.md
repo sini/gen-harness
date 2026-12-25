@@ -50,11 +50,19 @@ the harness plus the tools, with no library it did not ask for.
 | `extraModules` | flake-parts modules appended to the harness's own                             |
 
 A test module sets `flake.tests.<suite>.<name> = { expr; expected; };` and receives `name`,
-`genInputs`, `genPrelude` and whatever `specialArgs` adds. Suites run under
-`nix develop ./ci --command ci`, the guarded form of `nix-unit --flake ./ci#tests` (see the declared
-read domain below), which then builds every check `checks.<system>` declares except `tests-error`,
-one `nix build` per check so every failing one is named; `ci --tests-error` runs the error plane and
-then builds `checks.tests-error`. The two together are the local gate: every declared check, guarded. A consumer that owes no `AGENTS.md` capability sheet declares it
+`genInputs`, `genPrelude` and whatever `specialArgs` adds. Run the suites with
+`nix develop ./ci --command ci`. Bare `ci` guards the read domain and runs
+`nix-unit --flake ./ci#tests`. Its printed `N/N successful` count comes from nix-unit's linked
+evaluator (nix-expr 2.35.6 at the current pin), whichever `nix` is on PATH.
+
+Bare `ci` then builds every declared check except `tests-error`, one per `nix build` so each failure
+is named. **The per-evaluator value gate is `checks.default`.** The `nix` on PATH evaluates the
+assertions over `flake.tests` when evaluating that check and gives a pass or fail without a count.
+`ci --tests-error` runs the error plane and builds `checks.tests-error`. Where declared,
+`ci --tests-process` runs the process plane. Both planes use the locked evaluator for the
+devshell's family.
+
+A consumer that owes no `AGENTS.md` capability sheet declares it
 through `extraModules` as `{ gen.ci.agentsMd.sheet = "not-owed"; }`; the `agents-md-citations`
 check then holds the tree to that declaration and refuses a sheet present beside it, while a
 consumer that declares nothing owes a sheet and is refused without one. A consumer whose root
@@ -293,7 +301,8 @@ jobs:
 
 Each of the three columns installs its own evaluator at a pinned version and runs the caller's
 `nix flake check` lines, evaluates the ci devShell (Determinate's `flake check` does not force it),
-and, for a repository that declares an error plane, `checks.tests-error` inside that flake check:
+and evaluates `checks.default` in the caller's test flake with that column's evaluator.
+For a repository that declares an error plane, the flake check also runs `checks.tests-error`:
 it builds the column's own evaluator release from the harness's engine input and evaluates every
 `testsError` cell with it in the build sandbox, one process per cell, because nix-unit is linked
 against one upstream nix-expr whatever evaluator is installed. The column's `evaluator identity`

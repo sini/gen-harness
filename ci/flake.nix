@@ -70,6 +70,8 @@
       testModules = ./tests;
       # `genPrelude` is NOT passed: mkCi supplies it, and the vendored copy it supplies is exactly
       # what the agreement suite is about — overriding it here would test a value no consumer gets.
+      # Bare ci prints nix-unit's count on its linked evaluator. The nix on PATH evaluates
+      # checks.default over flake.tests for the per-evaluator pass/fail verdict.
       # The `]` cells' `expr` ABORTS the moment `]` enters the vendored escape set, and the batch
       # asserter behind `checks.default` cannot hold that — it forces every `expr` under
       # `flake.tests`. Those cells live on a second output instead.

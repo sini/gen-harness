@@ -21,7 +21,7 @@ evaluation. The one prelude function the harness needs is vendored instead.
 | Responsibility                                                                              | Owner                                                                                                                                                                                     |
 | ------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | The test CELLS — what a library asserts about itself                                        | each library's own `ci/tests/`. The harness supplies the option they set and the runner that reads it, and knows nothing about their content                                              |
-| Running the assertions                                                                      | `nix-unit` (the input). The harness bundles it into two `writeShellApplication` runners and a devshell package; it implements no runner                                                   |
+| Running the assertions                                                                      | The harness bundles `nix-unit` into two hook runners and the devshell. Its linked evaluator prints the count. `checks.default` gates values on the calling evaluator.                     |
 | The module system the consumer's ci flake evaluates under                                   | `flake-parts`. `mkCi` is a thin wrapper over `mkFlake`                                                                                                                                    |
 | Importing a directory of test modules as a tree                                             | `import-tree` (the input)                                                                                                                                                                 |
 | Formatting — the engines and their opinions                                                 | `treefmt-nix`, and through it `nixfmt`, `mdformat`, `actionlint`. The harness owns only the tree-root DECISION and the mdformat plugin MEMBERSHIP, and gates both                         |
@@ -113,7 +113,7 @@ measuring; counter runs additionally source `GEN_SERIAL_EVAL`. See README's prep
 | Run every suite                                           | `nix develop ./ci --command ci` — guarded; then builds every declared check but `tests-error`, `default` included, read from `checks.<system>` at run time; bare `nix-unit --flake ./ci#tests` is unguarded, blind to an untracked cell |
 | Run the abort-capable cells                               | `nix develop ./ci --command ci --tests-error` — guarded; then builds `checks.tests-error` (pinned engine, sandbox), which a cell can pass the runner and fail; bare `nix-unit --flake ./ci#testsError` is unguarded                     |
 | Clear a read-roots refusal                                | `git add` the git-unknown file, or move it out from under the root — any extension or name refuses, `_`-prefixed included                                                                                                               |
-| Run them under the evaluator on `PATH` (Lix, Determinate) | the devshell's `ci --tests-error`, entered with that family's `nix`: it runs the ci lock's engine of that family — nix-unit links one upstream nix-expr whatever `nix` is installed                                                     |
+| Run error cells on the locked evaluator                   | the devshell's `ci --tests-error`, entered with that family's `nix`: it runs the ci lock's engine of that family — nix-unit links one upstream nix-expr whatever `nix` is installed                                                     |
 | Run CI under upstream Nix, Determinate and Lix            | a job `uses: sini/gen-harness/.github/workflows/evaluators.yml@<the gen-harness rev in ci/flake.lock>`; `relock` keeps the sha equal to the lock                                                                                        |
 | Clear an `every-workflow-calls-evaluators` refusal        | `.github/workflows` exists and no job calls `evaluators.yml` (a `run:`-only job does not count): make the job the caller above, or remove the directory                                                                                 |
 | Test a harness change against a consumer's error plane    | write the lock, `nix flake lock ./ci --override-input gen-harness <ref>`; `checks.tests-error` refuses an in-memory `--override-input` of any ci input by name, because it evaluates `ci/flake.lock` as written                         |
@@ -195,7 +195,16 @@ Current output (verbatim):
 {"checks":["agentsMdCitations","ciPlaneCoverage","ciSelfInput","errorPlane","evaluators","mdformatPlugins","rootSurface","treefmtTreeRoot"],"failMessage":["lib"],"lockedRepo":[],"mdformatBasePlugins":["names","plugins"],"memoryCap":["memoryMax","name","pkgs","swapMax"],"mkCi":["extraModules","inputs","name","readRoots","specialArgs","testModules"],"processPlane":["lockEngines","name","pkgs"],"readRootsGuard":["name","pkgs","publicationRoots","roots","sourceRoot"],"relock":["name","pkgs","scanner"],"serialEval":["pkgs"],"stagedCommitHook":["chained","configFile","package","pkgs","postCommit","prePush","rev","wholeTree"]}
 ```
 
-**Checks.** From the repository root; CI runs them in all three columns of `.github/workflows/evaluators.yml`, which this repository calls locally, and `./evaluator-pins.sh` reports each pin's freshness against its evaluator's latest release (exit 0 CURRENT, 1 STALE, 2 UNKNOWN; CI shows the status and never reds on it):
+**Checks.** Run these commands from the repository root. Bare `ci` prints nix-unit's
+`N/N successful` count using its linked nix-expr (2.35.6 at the current pin). Changing PATH
+does not change that evaluator. The subsequent build of `checks.default` evaluates the value
+assertions with the `nix` on PATH and reports pass or fail without a count.
+
+Each column of the local `.github/workflows/evaluators.yml` runs that value gate through
+`nix flake check ./ci`. The error and process planes also run per evaluator. Only the upstream
+Nix column additionally runs nix-unit on `testsError` to check error types. The standalone
+nix-unit commands below use the same linked evaluator in any shell.
+`./evaluator-pins.sh` reports pin freshness (exit 0 CURRENT, 1 STALE, 2 UNKNOWN) as advisory.
 
 ```sh
 nix develop ./ci --command ci
