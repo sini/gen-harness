@@ -460,6 +460,9 @@ in
           rev = lib.removeSuffix "-dirty" (
             inputs.self.sourceInfo.rev or inputs.self.sourceInfo.dirtyRev or ""
           );
+          citationCheck = pkgs.writeShellScript "${name}-check-citations" ''
+            exec "${memoryCap}" nix build --no-link --no-write-lock-file ./ci#checks.${system}.agents-md-citations
+          '';
           chained = commitHookChained;
           postCommit = commitHookPostCommit;
           prePush = commitHookPrePush;

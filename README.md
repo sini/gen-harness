@@ -213,6 +213,11 @@ every commit touching a test cell. A hand-typed `nix-unit --flake ./ci#tests` is
 neither is `nix flake check ./ci`: both read the git-filtered copy and report green over the cell
 they cannot see. So `nix develop ./ci --command ci` is the command to run the suites and checks by.
 
+The staged commit hook builds `checks.<system>.agents-md-citations` under the same memory cap
+whenever a staged path ends in `.md` or `.nix`, including deletions and either side of a rename.
+It checks the full staged tree so an unstaged correction cannot hide a stale citation.
+A Markdown-only change runs this check and formatting. Only staged Nix files trigger the suites.
+
 The `ci` and `ci-error` hooks also run `nix-unit` under a memory cap (`memory-cap.nix`): on Linux,
 when the calling process is already inside a verified unified cgroup v2 ancestor whose effective
 `memory.max` and `memory.swap.max` are finite and at or below the cap (`12G` and `2G` by default),

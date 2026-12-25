@@ -12,7 +12,7 @@
   perSystem =
     { pkgs, ... }:
     let
-      cells = 5;
+      cells = 9;
       lister = pkgs.writeShellScript "lister" ''
         find . -path ./.git -prune -o -type f -print | sed 's|^\./||' | sort | tr '\n' ' ' > "$ORACLE_WORK/listing"
         ! grep -l BAD "$@"
@@ -30,6 +30,11 @@
         inherit pkgs package;
         configFile = config;
         rev = null;
+        citationCheck = pkgs.writeShellScript "check-citations" ''
+          test -f b.txt || exit 1
+          echo checked > "$ORACLE_WORK/citations"
+          ! grep -q STALE sheet.md 2>/dev/null
+        '';
         wholeTree = [ "^w\\.nix$" ];
       };
     in

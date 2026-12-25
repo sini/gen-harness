@@ -12,7 +12,7 @@
 # it only by judging the working tree instead of the commit. So this is a construction: the hooks
 # run in an EXPORT of the tree the commit records, and the shared checkout is only read.
 #
-# `{ pkgs, package, configFile, rev, chained ? [ ], wholeTree ? null, postCommit ? [ ], prePush ? [ ] }`
+# `{ pkgs, package, configFile, rev, chained ? [ ], wholeTree ? null, citationCheck ? null, postCommit ? [ ], prePush ? [ ] }`
 #   -> `{ hook; slot; install; postCommitHook; prePushHook; }`:
 #   rev      the commit the devshell's flake was built from, or `null`. The writer touches the
 #            hooks of the repository under the cwd only when that repository holds `rev`, so a
@@ -36,6 +36,7 @@
 #            are handed (`pass_filenames = false`, or `always_run`, which is `""`). A commit whose
 #            staged paths match none of them exports only the staged files. `null` (the default)
 #            exports the whole tree on every commit, as before.
+#   citationCheck  optional executable run in the full export for staged Markdown or Nix paths.
 #   postCommit  worktree-relative executables run, in order, after every commit, in the real checkout.
 #            Each runs even when an earlier one failed; git ignores a post-commit hook's status, so a
 #            failure is reported on stderr and nothing more. The declared home of a hook that
@@ -63,6 +64,7 @@
   rev,
   chained ? [ ],
   wholeTree ? null,
+  citationCheck ? null,
   postCommit ? [ ],
   prePush ? [ ],
 }:
@@ -175,6 +177,12 @@ let
     printf '%s\n' "$objects" > .git/objects/info/alternates
     if [ -n "$head" ]; then git update-ref HEAD "$head"; fi
     git read-tree "$tree"
+    ${optionalString (citationCheck != null) ''
+      # The old side of a rename or deletion can invalidate a citation too.
+      citations=0
+      git diff --cached --quiet --no-renames -- '*.md' '*.nix' || citations=$?
+      if [ "$citations" -gt 1 ]; then exit "$citations"; fi
+    ''}
     ${
       if wholeTree == null then
         ''
@@ -185,7 +193,7 @@ let
           # Staged paths that exist in the recorded tree: deletions have no index entry to check out.
           staged=$(mktemp "''${TMPDIR:-/tmp}/gen-harness-staged-paths.XXXXXX")
           trap 'rm -rf "$export_dir" "$staged"' EXIT
-          full=0
+          full=${if citationCheck == null then "0" else "$citations"}
           if [ -z "$head" ]; then
             full=1
           else
@@ -211,6 +219,9 @@ let
           fi
         ''
     }
+    ${optionalString (citationCheck != null) ''
+      if [ "$citations" = 1 ]; then ${citationCheck}; fi
+    ''}
     # In the export the working tree IS the index, so pre-commit's stash finds nothing to stash and
     # its file list is `diff --staged` against HEAD: exactly the commit's content. A fixer's rewrite
     # lands in the export and is discarded, so it refuses ("files were modified by this hook") and
