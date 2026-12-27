@@ -383,7 +383,7 @@ jobs:
             [ -n "$args" ] || continue
             echo "::group::nix flake check $args"
             # shellcheck disable=SC2086
-            nix flake check $args || rc=1
+            nix flake check -L $args || rc=1
             echo "::endgroup::"
           done <<< "$FLAKE_CHECKS"
           exit "$rc"
