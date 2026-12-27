@@ -9,6 +9,8 @@
 # Arms, each read by exit status AND text:
 #   `runtimeInputs = [ ]`          -> 0
 #   `runtimeInputs = [ pkgs.nix ]` -> 1, REFUSED naming a `nix-2.x` path
+#   Two single-path closures (2.35.6 and 2.35.6+1) each refuse and name the path once.
+#   Four lookalikes (.drv, -dev, +x and invalid) each pass.
 #   `runtimeInputs = [ <lix> ]`    -> 1, REFUSED naming a `lix-2.x` path; <lix> is the Lix
 #                                     package set of the release the lix column pins
 #   `nix-store` rc 1               -> 2, CONTROL FAILED (never a count of zero)
@@ -87,7 +89,7 @@
             grep -Eq '^/nix/store/[a-z0-9]{32}-lix-2\.' lix.out || { echo "ARM lix: no lix-2.x path named"; exit 1; }
             arm unreadable unreadable 2 '^CONTROL FAILED: .*rc=1'
             arm silent silent 2 '^CONTROL FAILED: .*empty closure'
-            echo "process-plane-guard: 5 arms" > $out
+            echo "process-plane-guard: 11 arms" > $out
           '';
     };
 }

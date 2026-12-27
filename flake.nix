@@ -143,6 +143,14 @@
     # statement of the membership.
     lib.mdformatBasePlugins = import ./mdformat-plugins.nix;
 
+    # Three mdformat plugins still require flit-core 3, so keep the formatter on 23bf3288.
+    lib.formatterPkgs =
+      system:
+      import (builtins.fetchTarball {
+        url = "https://releases.nixos.org/nixos/unstable/nixos-27.05pre1143916.23bf3288d87f/nixexprs.tar.xz";
+        sha256 = "sha256-vaHcLEvJYSWZxA8JACbMyoInlrige/XJbC8mJBsitds=";
+      }) { inherit system; };
+
     # ★ THE READ-ROOTS GUARD, PUBLISHED FOR THE SAME NON-MKCI CONSUMER AS `lib.relock`. The gen
     # hub exposes flake checks and a perf app rather than a nix-unit `tests` output, so it cannot
     # take the module — it wires its `ci` devshell command from `lib.checks.*`-shaped surface à

@@ -378,11 +378,7 @@ in
         ...
       }:
       let
-        # Three mdformat plugins still require flit-core 3, so keep the formatter on 23bf3288.
-        formatterPkgs = import (builtins.fetchTarball {
-          url = "https://releases.nixos.org/nixos/unstable/nixos-27.05pre1143916.23bf3288d87f/nixexprs.tar.xz";
-          sha256 = "sha256-vaHcLEvJYSWZxA8JACbMyoInlrige/XJbC8mJBsitds=";
-        }) { inherit system; };
+        formatterPkgs = inputs.gen-harness.lib.formatterPkgs system;
 
         # nix-unit as a binary: the pre-commit framework execs `entry` directly (shlex split, no
         # shell), so it needs an executable that bundles the `--flake ./ci#tests` ref, not a bare
