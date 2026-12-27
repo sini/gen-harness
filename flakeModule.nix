@@ -378,6 +378,12 @@ in
         ...
       }:
       let
+        # Three mdformat plugins still require flit-core 3, so keep the formatter on 23bf3288.
+        formatterPkgs = import (builtins.fetchTarball {
+          url = "https://releases.nixos.org/nixos/unstable/nixos-27.05pre1143916.23bf3288d87f/nixexprs.tar.xz";
+          sha256 = "sha256-vaHcLEvJYSWZxA8JACbMyoInlrige/XJbC8mJBsitds=";
+        }) { inherit system; };
+
         # nix-unit as a binary: the pre-commit framework execs `entry` directly (shlex split, no
         # shell), so it needs an executable that bundles the `--flake ./ci#tests` ref, not a bare
         # command string. No stack raise — the pure gen module system (gen-merge's evalModuleTree)
@@ -579,6 +585,7 @@ in
           # `null` rather than omission: flake-parts' treefmt module supplies
           # `mkDefault "flake.nix"`, which walking up from `ci/` resolves to `ci/` itself — the
           # right worktree, the wrong scope. `null` suppresses the `--tree-root-file` flag.
+          pkgs = formatterPkgs;
           projectRootFile = null;
           flakeCheck = false;
           enableDefaultExcludes = true;
@@ -629,6 +636,7 @@ in
         checks.mdformat-plugins = import ./mdformat-plugins-check.nix {
           inherit pkgs name;
           formatter = self'.formatter;
+          plain = formatterPkgs.mdformat;
           expected = mdformatBase.names;
         };
 

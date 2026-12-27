@@ -71,7 +71,18 @@
             if grep -Eq 'REFUSED|CONTROL FAILED' empty.out; then echo "ARM empty: a verdict fired"; exit 1; fi
             [ "$(wc -l < "$empty/store-paths")" -gt 0 ] || { echo "ARM empty: the fixture closure is empty"; exit 1; }
             arm nix "$withNix" 1 '^REFUSED: '
-            grep -Eq '^/nix/store/[a-z0-9]{32}-nix-2\.[0-9.]+$' nix.out || { echo "ARM nix: no nix-2.x path named"; exit 1; }
+            grep -Eq '^/nix/store/[a-z0-9]{32}-nix-2\.[0-9.]+([+][0-9]+)?$' nix.out || { echo "ARM nix: no nix-2.x path named"; exit 1; }
+            mkdir version
+            prefix=/nix/store/00000000000000000000000000000000-nix-
+            for v in 2.35.6 2.35.6+1; do
+              echo "$prefix$v" > version/store-paths
+              arm version version 1 '^REFUSED: '
+              [ "$(grep -Fxc "$prefix$v" version.out)" = 1 ]
+            done
+            for v in 2.35.6.drv 2.35.6-dev 2.35.6+x invalid; do
+              echo "$prefix$v" > version/store-paths
+              "$g" version
+            done
             arm lix "$withLix" 1 '^REFUSED: '
             grep -Eq '^/nix/store/[a-z0-9]{32}-lix-2\.' lix.out || { echo "ARM lix: no lix-2.x path named"; exit 1; }
             arm unreadable unreadable 2 '^CONTROL FAILED: .*rc=1'

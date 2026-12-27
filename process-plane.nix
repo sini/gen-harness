@@ -37,7 +37,7 @@ let
   # basenames reads 0 on a `runtimeInputs = [ pkgs.nix ]` program and passes the input it exists to
   # refuse (gate den-hoag-jutgv F-C1). The names cover `nixVersions.*.nix-cli` and
   # `.nix-everything` (both `nix-2.x.y`) and `lix` (`lix-2.x.y`).
-  evaluatorPath = "^/nix/store/[a-z0-9]{32}-(nix-2\\.[0-9.]+|lix-[0-9][^/]*|determinate-nix-[0-9][^/]*|nix-unit-[^/]*|nix-eval-jobs-[^/]*)$";
+  evaluatorPath = "^/nix/store/[a-z0-9]{32}-(nix-2\\.[0-9.]+([+][0-9]+)?|lix-[0-9][^/]*|determinate-nix-[0-9][^/]*|nix-unit-[^/]*|nix-eval-jobs-[^/]*)$";
 
   # Refuses a program whose runtime closure carries an evaluator. Such a program shadows the
   # column's evaluator SILENTLY: under a Lix PATH, a `runtimeInputs = [ pkgs.nix ]` runner calls
