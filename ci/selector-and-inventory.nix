@@ -59,7 +59,32 @@
             [ "$rc" -eq 1 ] || { echo "expected rc 1 on missing, got $rc"; exit 1; }
             ${pkgs.gnugrep}/bin/grep -q "REFUSED: error target 'missing' matched 0 cells" miss.out || { cat miss.out; exit 1; }
 
-            echo "selector-and-inventory: 4 arms" > $out
+            # 5. `errmsg` internal-json framing: ignores trailing level-1 warning, preserves embedded error:/warning text, Lix fallback, rejects wrong error
+            $P - "$runner" <<'PY'
+            import importlib.util, json, re, sys
+            spec = importlib.util.spec_from_file_location("epr", sys.argv[1])
+            epr = importlib.util.module_from_spec(spec)
+            spec.loader.exec_module(epr)
+
+            trailing_warn = (
+                '@nix ' + json.dumps({"action": "msg", "level": 0, "raw_msg": "real error: \"bad\"\n- line2", "msg": "ignored"}) + "\n"
+                + '@nix ' + json.dumps({"action": "msg", "level": 1, "raw_msg": "trailing eval warning", "msg": "evaluation warning: trailing"}) + "\n"
+            )
+            got1 = epr.errmsg(trailing_warn)
+            assert re.search(r'^real error: "bad"\n- line2$', got1), repr(got1)
+            assert not re.search(r'trailing', got1), repr(got1)
+
+            authored_warn = '@nix ' + json.dumps({"action": "msg", "level": 0, "raw_msg": "evaluation warning: authored\nerror: inner"}) + "\n"
+            got2 = epr.errmsg(authored_warn)
+            assert re.search(r'^evaluation warning: authored\nerror: inner$', got2), repr(got2)
+
+            lix_fallback = '@nix ' + json.dumps({"action": "msg", "level": 0, "msg": "\x1b[31;1merror:\u001b[0m\n       \x1b[31;1merror:\x1b[0m inner: val"}) + "\n"
+            got3 = epr.errmsg(lix_fallback)
+            assert re.search(r'^inner: val$', got3), repr(got3)
+            assert not re.search(r'^wrong$', got3), repr(got3)
+            PY
+
+            echo "selector-and-inventory: 5 arms" > $out
           '';
     };
 }

@@ -63,7 +63,7 @@ else builtins.deepSeq c.expr (builtins.deepSeq c.expected (c.expr == c.expected)
 """
 
 
-def errmsg(err):
+def _errmsg_plain(err):
     lines = [ln[7:] if ln.startswith("       ") else ln for ln in err.rstrip().split("\n")]
     starts = [i for i, ln in enumerate(lines) if ln.startswith("error: ")]
     if not starts:
@@ -72,11 +72,31 @@ def errmsg(err):
     return "\n".join([lines[i][len("error: "):]] + lines[i + 1:])
 
 
-def nix_eval(env, expr):
-    return subprocess.run(
-        ["nix", "eval", "--impure", "--json", "--expr", expr],
-        capture_output=True, text=True, env=env,
-    )
+def errmsg(err):
+    raw_msgs = []
+    for ln in err.splitlines():
+        if ln.startswith("@nix "):
+            try:
+                ev = json.loads(ln[5:])
+            except json.JSONDecodeError:
+                continue
+            if ev.get("action") == "msg" and ev.get("level") == 0:
+                raw = ev.get("raw_msg")
+                if isinstance(raw, str):
+                    raw_msgs.append(raw.rstrip("\n"))
+                elif isinstance(ev.get("msg"), str):
+                    raw_msgs.append(_errmsg_plain(ANSI.sub("", ev["msg"])))
+    if raw_msgs:
+        return raw_msgs[-1]
+    return _errmsg_plain(err)
+
+
+def nix_eval(env, expr, internal_json=False):
+    cmd = ["nix", "eval"]
+    if internal_json:
+        cmd += ["--log-format", "internal-json"]
+    cmd += ["--impure", "--json", "--expr", expr]
+    return subprocess.run(cmd, capture_output=True, text=True, env=env)
 
 
 def main():
@@ -150,7 +170,7 @@ def main():
 
     def run(c):
         name = ".".join(c["path"])
-        q = nix_eval(dict(env, GEN_CELL=json.dumps(c["path"])), CELL)
+        q = nix_eval(dict(env, GEN_CELL=json.dumps(c["path"])), CELL, internal_json=True)
         err = ANSI.sub("", q.stderr)
         if not c["error"]:
             if q.returncode == 0 and q.stdout.strip() == "true":
