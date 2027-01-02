@@ -17,7 +17,7 @@
 # passes on rc != 0 when its `msg` matches (Python `re.search`) the INNERMOST message: for
 # `--log-format internal-json` (`@nix ` lines), the last `action == "msg"` event with `level == 0`
 # (`raw_msg`, or `msg` with ANSI/7-space indent stripped from the last `error: ` line); a structured
-# stream with no `level == 0` message returns `""` so trailing `level == 1` warnings never match.
+# stream with no `level == 0` message returns `None` so trailing `level == 1` warnings never match.
 # Non-`@nix` plain stderr strips 7-space continuation indentation from the last line beginning `error: `.
 # A marker inside a message is not a boundary: a refusal reading `…: unexpected validation error: "s"`
 # is read whole, never cut to its tail (den-hoag-25dd7). `expectedError.type` is NOT checked: the CLI
@@ -84,13 +84,13 @@ def errmsg(err):
                     ev = json.loads(ln[5:])
                 except json.JSONDecodeError:
                     continue
-                if ev.get("action") == "msg" and ev.get("level") == 0:
+                if isinstance(ev, dict) and ev.get("action") == "msg" and ev.get("level") == 0:
                     raw = ev.get("raw_msg")
                     if isinstance(raw, str):
                         raw_msgs.append(raw.rstrip("\n"))
                     elif isinstance(ev.get("msg"), str):
                         raw_msgs.append(_errmsg_plain(ANSI.sub("", ev["msg"])))
-        return raw_msgs[-1] if raw_msgs else ""
+        return raw_msgs[-1] if raw_msgs else None
     return _errmsg_plain(err)
 
 
@@ -181,8 +181,10 @@ def main():
             return name, "false" if q.returncode == 0 else "error: " + err.strip()[-800:]
         if q.returncode == 0:
             return name, "NOERROR: the expr evaluated without error"
-        if c["msg"] and not re.search(c["msg"], errmsg(err)):
-            return name, f"MSGMISS /{c['msg']}/ in: " + errmsg(err)[-800:]
+        msg = errmsg(err)
+        if c["msg"] and (msg is None or not re.search(c["msg"], msg)):
+            shown = "<missing structured level-0 error>" if msg is None else msg[-800:]
+            return name, f"MSGMISS /{c['msg']}/ in: " + shown
         return name, None
 
     with ThreadPoolExecutor(os.cpu_count() or 4) as ex:

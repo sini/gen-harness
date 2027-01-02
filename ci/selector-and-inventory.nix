@@ -83,12 +83,38 @@
             assert re.search(r'^inner: val\n- line2\nembedded error: keep$', got3), repr(got3)
             assert not re.search(r'^wrong$', got3), repr(got3)
 
-            # Planted incorrect-warning-match control: structured warning-only or malformed @nix stream must return "" (never fall back to plain stderr)
+            # Planted incorrect-warning-match controls: structured warning-only, malformed, or non-object @nix stream must return None (never match '^$' or '.*')
             warn_only = '@nix ' + json.dumps({"action": "msg", "level": 1, "raw_msg": "should not match", "msg": "error: fake"}) + "\n"
-            assert epr.errmsg(warn_only) == "", repr(epr.errmsg(warn_only))
+            assert epr.errmsg(warn_only) is None, repr(epr.errmsg(warn_only))
             malformed = '@nix {bad json\nerror: fake fallback\n'
-            assert epr.errmsg(malformed) == "", repr(epr.errmsg(malformed))
+            assert epr.errmsg(malformed) is None, repr(epr.errmsg(malformed))
+            non_obj = '@nix 123\n@nix ["x"]\nerror: fake fallback\n'
+            assert epr.errmsg(non_obj) is None, repr(epr.errmsg(non_obj))
+
+            # Genuine empty raw_msg at level 0 returns "" (distinct from None)
+            empty_err = '@nix ' + json.dumps({"action": "msg", "level": 0, "raw_msg": ""}) + "\n"
+            assert epr.errmsg(empty_err) == "", repr(epr.errmsg(empty_err))
             PY
+
+            # Runner refuses regex-bearing expectedError ('^$' / '.*') on missing structured level-0 error
+            cat > nix <<'EOF'
+            #!${pkgs.runtimeShell}
+            if [ "$1" = "--version" ]; then echo "nix (Nix) 2.36.0"; exit 0; fi
+            if [ "$1" = "eval" ]; then
+              if [ -n "''${GEN_CELL:-}" ]; then
+                echo '@nix {"action":"msg","level":1,"raw_msg":"only warning"}' >&2
+                exit 1
+              fi
+              echo '{"declared":true,"cells":[{"path":["s1","test-empty-re"],"error":true,"msg":"^$"},{"path":["s1","test-any-re"],"error":true,"msg":".*"}]}'
+              exit 0
+            fi
+            exit 3
+            EOF
+            chmod +x nix
+            rc=0
+            $P "$runner" "$PWD" > warn_refuse.out 2>&1 || rc=$?
+            [ "$rc" -eq 1 ] || { echo "expected rc 1 on missing structured error, got $rc"; cat warn_refuse.out; exit 1; }
+            ${pkgs.gnugrep}/bin/grep -q "<missing structured level-0 error>" warn_refuse.out || { cat warn_refuse.out; exit 1; }
 
             echo "selector-and-inventory: 5 arms" > $out
           '';
