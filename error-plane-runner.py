@@ -14,11 +14,13 @@
 # batching expression can hold a cell that aborts.
 #
 # ★ THE PASS PREDICATE. An `expected` cell passes on rc 0 printing `true`. An `expectedError` cell
-# passes on rc != 0 when its `msg` matches (Python `re.search`) the INNERMOST message: with the 7-space
-# continuation indentation stripped from every line, the text from the LAST line that BEGINS `error: `.
+# passes on rc != 0 when its `msg` matches (Python `re.search`) the INNERMOST message: for
+# `--log-format internal-json` (`@nix ` lines), the last `action == "msg"` event with `level == 0`
+# (`raw_msg`, or `msg` with ANSI/7-space indent stripped from the last `error: ` line); a structured
+# stream with no `level == 0` message returns `""` so trailing `level == 1` warnings never match.
+# Non-`@nix` plain stderr strips 7-space continuation indentation from the last line beginning `error: `.
 # A marker inside a message is not a boundary: a refusal reading `…: unexpected validation error: "s"`
-# is read whole, never cut to its tail (den-hoag-25dd7). That strip is not cosmetic — read literally, the multi-line `^...$` messages fail 11 correct
-# gen-merge cells (145 -> 134; gate den-hoag-lbtnv C4). `expectedError.type` is NOT checked: the CLI
+# is read whole, never cut to its tail (den-hoag-25dd7). `expectedError.type` is NOT checked: the CLI
 # does not print the error class. The `nix` column keeps nix-unit for that.
 #
 # EXIT: 0 all cells pass · 1 a cell failed, or a declared plane collected 0 cells (the 0/0 false
@@ -73,21 +75,22 @@ def _errmsg_plain(err):
 
 
 def errmsg(err):
-    raw_msgs = []
-    for ln in err.splitlines():
-        if ln.startswith("@nix "):
-            try:
-                ev = json.loads(ln[5:])
-            except json.JSONDecodeError:
-                continue
-            if ev.get("action") == "msg" and ev.get("level") == 0:
-                raw = ev.get("raw_msg")
-                if isinstance(raw, str):
-                    raw_msgs.append(raw.rstrip("\n"))
-                elif isinstance(ev.get("msg"), str):
-                    raw_msgs.append(_errmsg_plain(ANSI.sub("", ev["msg"])))
-    if raw_msgs:
-        return raw_msgs[-1]
+    lines = err.splitlines()
+    if any(ln.startswith("@nix ") for ln in lines):
+        raw_msgs = []
+        for ln in lines:
+            if ln.startswith("@nix "):
+                try:
+                    ev = json.loads(ln[5:])
+                except json.JSONDecodeError:
+                    continue
+                if ev.get("action") == "msg" and ev.get("level") == 0:
+                    raw = ev.get("raw_msg")
+                    if isinstance(raw, str):
+                        raw_msgs.append(raw.rstrip("\n"))
+                    elif isinstance(ev.get("msg"), str):
+                        raw_msgs.append(_errmsg_plain(ANSI.sub("", ev["msg"])))
+        return raw_msgs[-1] if raw_msgs else ""
     return _errmsg_plain(err)
 
 

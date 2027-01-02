@@ -78,10 +78,16 @@
             got2 = epr.errmsg(authored_warn)
             assert re.search(r'^evaluation warning: authored\nerror: inner$', got2), repr(got2)
 
-            lix_fallback = '@nix ' + json.dumps({"action": "msg", "level": 0, "msg": "\x1b[31;1merror:\u001b[0m\n       \x1b[31;1merror:\x1b[0m inner: val"}) + "\n"
+            lix_fallback = '@nix ' + json.dumps({"action": "msg", "level": 0, "msg": "\x1b[31;1merror:\u001b[0m\n       \x1b[31;1merror:\x1b[0m inner: val\n       - line2\n       embedded error: keep"}) + "\n"
             got3 = epr.errmsg(lix_fallback)
-            assert re.search(r'^inner: val$', got3), repr(got3)
+            assert re.search(r'^inner: val\n- line2\nembedded error: keep$', got3), repr(got3)
             assert not re.search(r'^wrong$', got3), repr(got3)
+
+            # Planted incorrect-warning-match control: structured warning-only or malformed @nix stream must return "" (never fall back to plain stderr)
+            warn_only = '@nix ' + json.dumps({"action": "msg", "level": 1, "raw_msg": "should not match", "msg": "error: fake"}) + "\n"
+            assert epr.errmsg(warn_only) == "", repr(epr.errmsg(warn_only))
+            malformed = '@nix {bad json\nerror: fake fallback\n'
+            assert epr.errmsg(malformed) == "", repr(epr.errmsg(malformed))
             PY
 
             echo "selector-and-inventory: 5 arms" > $out
