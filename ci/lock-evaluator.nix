@@ -61,6 +61,18 @@
           name = "gen-harness";
           lockEngines = lockEngines evalConf;
         }).lockEvaluator;
+      rb =
+        (inputs.gen-harness.lib.processPlane {
+          inherit pkgs;
+          name = "gen-harness";
+          lockEngines = (lockEngines settings) // {
+            engines.nix = (lockEngines settings).engines.nix // {
+              pkg = engine // {
+                version = "2.36.0";
+              };
+            };
+          };
+        }).readbackEvaluator;
     in
     {
       checks.lock-evaluator =
@@ -133,6 +145,54 @@
             run nobuild "$PWD/host:$base" 1 '^REFUSED: the ci lock.s nix evaluator .* could not be realised; PATH had nix .*/host/nix' STUB_BUILD_FAIL=1
             notRan nobuild
             echo "lock-evaluator: 10 arms" > $out
+          '';
+
+      checks.readback-evaluator =
+        pkgs.runCommand "gen-harness-readback-evaluator"
+          {
+            inherit rb;
+          }
+          ''
+            set -u
+            C=${pkgs.coreutils}/bin
+            G=${pkgs.gnugrep}/bin/grep
+            r=$rb/bin/gen-harness-ci-readback-evaluator
+            mkstub() {
+              local dir=$1 ver=$2 famver=$3 fail=''${4:-0}
+              mkdir -p "$dir"
+              cat > "$dir/nix" <<EOF
+            #!${pkgs.runtimeShell}
+            case "\$1" in
+              --version) echo "$ver" ;;
+              eval)
+                [ "$fail" -eq 0 ] || exit 1
+                printf '%s' "$famver" ;;
+              *) exit 3 ;;
+            esac
+            EOF
+              chmod +x "$dir/nix"
+            }
+            mkstub exact "nix (Nix) 2.36.0" "nix 2.36.0"
+            mkstub verdiff "nix (Nix) 2.35.6" "nix 2.35.6"
+            mkstub wrongfam "nix (Lix, like Nix) 2.96.0" "lix 2.96.0-lix"
+            mkstub unreadable "nix (Nix) 2.36.0" "" 1
+            mkdir -p empty
+
+            run_rb() {
+              local arm=$1 p=$2 want=$3 re=$4 rc=0
+              PATH="$p" "$r" 2> "$arm.err" || rc=$?
+              cat "$arm.err"
+              [ "$rc" = "$want" ] || { echo "ARM $arm: rc $rc, wanted $want"; exit 1; }
+              $G -Eq "$re" "$arm.err" || { echo "ARM $arm: stderr lacks /$re/"; exit 1; }
+            }
+
+            run_rb exact "$PWD/exact" 0 '^ci evaluator: actual=\(nix, nix \(Nix\) 2\.36\.0, .*/exact/nix\) expected=\(nix, 2\.36\.0,'
+            if $G -q 'version differs' exact.err; then echo "ARM exact: unexpected version differs"; exit 1; fi
+            run_rb verdiff "$PWD/verdiff" 0 '^ci evaluator: version differs \(2\.35\.6 vs pinned 2\.36\.0\); same family .nix., continuing'
+            run_rb wrongfam "$PWD/wrongfam" 1 '^REFUSED: evaluator family mismatch: expected .nix. \(2\.36\.0\), but PATH runs .lix.'
+            run_rb missing "$PWD/empty" 2 '^CONTROL FAILED: no nix executable on PATH'
+            run_rb unreadable "$PWD/unreadable" 2 '^CONTROL FAILED: .*/unreadable/nix eval could not read evaluator identity'
+            echo "readback-evaluator: 5 arms" > $out
           '';
     };
 }

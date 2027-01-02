@@ -167,6 +167,72 @@ let
         exec "$@"
       '';
     };
+
+  # Read back the live `nix` binary on PATH (never `realpath` against a path just exported) and
+  # compare its actual family/version against the ci lock's expected engine. Bare `ci` fails on a
+  # wrong family or unreadable `nix`, and prints a plain-words note (without failing) when the
+  # right family is at another version.
+  readbackEvaluator =
+    let
+      fam = lockEngines.family;
+      engine = lockEngines.engines.${fam};
+      wantVer = engine.pkg.version or "unknown";
+      wantPath = builtins.unsafeDiscardStringContext engine.pkg.outPath;
+    in
+    pkgs.writeShellApplication {
+      name = "${name}-ci-readback-evaluator";
+      # No runtimeInputs: `nix` must be resolved from the caller's PATH.
+      text = ''
+        wantFam=${lib.escapeShellArg fam}
+        wantVer=${lib.escapeShellArg wantVer}
+        wantPath=${lib.escapeShellArg wantPath}
+        bin=$(command -v nix 2>/dev/null) || {
+          echo "CONTROL FAILED: no nix executable on PATH (expected $wantFam $wantVer at $wantPath)" >&2
+          exit 2
+        }
+        ver=$("$bin" --version 2>/dev/null | ${pkgs.coreutils}/bin/head -n1) || {
+          echo "CONTROL FAILED: $bin --version failed (expected $wantFam $wantVer at $wantPath)" >&2
+          exit 2
+        }
+        [ -n "$ver" ] || {
+          echo "CONTROL FAILED: $bin --version printed nothing (expected $wantFam $wantVer at $wantPath)" >&2
+          exit 2
+        }
+        got=$("$bin" eval --offline --raw --expr '
+          let
+            v = builtins.nixVersion;
+            f =
+              if builtins.match ".*-lix$" v != null then
+                "lix"
+              else if builtins ? filterAttrs then
+                "determinate"
+              else
+                "nix";
+          in
+          f + " " + v
+        ' 2>/dev/null) || {
+          echo "CONTROL FAILED: $bin eval could not read evaluator identity (expected $wantFam $wantVer at $wantPath)" >&2
+          exit 2
+        }
+        actualFam=''${got%% *}
+        actualVer=''${got#* }
+        case "$actualFam" in
+          nix|determinate|lix) ;;
+          *)
+            echo "CONTROL FAILED: $bin reported unknown evaluator family '$actualFam' (expected $wantFam $wantVer at $wantPath)" >&2
+            exit 2
+            ;;
+        esac
+        echo "ci evaluator: actual=($actualFam, $ver, $bin) expected=($wantFam, $wantVer, $wantPath)" >&2
+        if [ "$actualFam" != "$wantFam" ]; then
+          echo "REFUSED: evaluator family mismatch: expected '$wantFam' ($wantVer), but PATH runs '$actualFam' ($ver at $bin)" >&2
+          exit 1
+        fi
+        if [ "$actualVer" != "$wantVer" ] && [ "$actualVer" != "$wantVer-lix" ]; then
+          echo "ci evaluator: version differs ($actualVer vs pinned $wantVer); same family '$wantFam', continuing (error and process planes still require $wantVer)" >&2
+        fi
+      '';
+    };
 in
 pkgs.writeShellApplication {
   name = "${name}-ci-tests-process";
@@ -249,5 +315,12 @@ pkgs.writeShellApplication {
     export NIX_CONFIG
     exec "${lockEvaluator}/bin/${name}-ci-lock-evaluator" "$root" "$prog"
   '';
-  passthru = { inherit guard evaluatorPath lockEvaluator; };
+  passthru = {
+    inherit
+      guard
+      evaluatorPath
+      lockEvaluator
+      readbackEvaluator
+      ;
+  };
 }

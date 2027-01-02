@@ -797,6 +797,8 @@ in
                   exec "${processPlaneCmd}/bin/${name}-ci-tests-process" "$FLAKE_ROOT" "''${2:-}"
                 fi
 
+                "${processPlaneCmd.readbackEvaluator}/bin/${name}-ci-readback-evaluator" || exit $?
+
                 # A `suite.test` arg must target the `testSingletons` view: nix-unit treats the attrpath
                 # endpoint as a GROUP and detects tests by the `test` name-prefix of a group child, so
                 # `#tests.<suite>.<test>` (a bare leaf, no test-prefixed child) reports a silent
