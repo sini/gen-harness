@@ -358,7 +358,7 @@ in
       _suite: subtests: lib.mapAttrs (tn: t: { ${tn} = t; }) subtests
     ) config.flake.testsError;
 
-    flake.testInventory = (import ./select-target.nix { inherit lib; }).inventoryOf {
+    flake.testInventory = (import ./select-target.nix).inventoryOf {
       sourceRoot = inputs.self.sourceInfo.outPath;
       inherit (config.flake) tests testsError;
     };
@@ -790,11 +790,12 @@ in
                   exec nix eval --json "$FLAKE_ROOT/ci#testInventory"
                 fi
 
+                selectTargetSrc=${lib.escapeShellArg (builtins.readFile ./select-target.nix)}
                 selectPlan() {
-                  local plane=$1 sel=$2 selJson
-                  selJson=$(${pkgs.python3}/bin/python3 -c 'import json,sys; print(json.dumps(sys.argv[1]))' "$sel")
-                  nix eval --impure --json "$FLAKE_ROOT/ci#testInventory" --apply \
-                    "inv: (import ${./select-target.nix} { }).selectTarget { inventory = inv; plane = \"$plane\"; target = $selJson; }"
+                  local plane=$1 sel=$2 selNix
+                  selNix=$(${pkgs.python3}/bin/python3 -c 'import sys; s = sys.argv[1]; print("\"" + s.replace("\\", "\\\\").replace("\"", "\\\"").replace("''${", "\\''${").replace("\n", "\\n").replace("\r", "\\r").replace("\t", "\\t") + "\"")' "$sel")
+                  nix eval --json "$FLAKE_ROOT/ci#testInventory" --apply \
+                    "inv: ($selectTargetSrc).selectTarget { inventory = inv; plane = \"$plane\"; target = $selNix; }"
                 }
 
                 if [ "''${1:-}" = "--tests-error" ]; then

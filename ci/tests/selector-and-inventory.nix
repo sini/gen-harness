@@ -1,11 +1,11 @@
 # Pure unit tests for `select-target.nix` (`inventoryOf` and `selectTarget`):
 # - `inventoryOf` is lazy (never forces poisoned `expr`/`expected`), preserves open `meta`,
-#   defaults absent `meta` to `{}`, and returns `null` for `pos.file` outside `sourceRoot`.
+#   defaults absent `meta` to `{}`, and returns `null` for `pos` outside `sourceRoot`.
 # - `selectTarget` handles single-plane suite/cell, `both-suites`, `ambiguous-plane`,
 #   `ambiguous-dot` (dotted suite `a.test-b` + `test-c` vs `a` + `test-b.test-c`), and `missing`.
-{ lib, ... }:
+{ ... }:
 let
-  st = import ../../select-target.nix { inherit lib; };
+  st = import ../../select-target.nix;
   sampleInv = st.inventoryOf {
     sourceRoot = "/repo/root";
     tests = {
@@ -86,8 +86,8 @@ in
     };
 
     test-inventory-null-file-outside-source-root = {
-      expr = sampleInv.tests.plain.test-ok.pos == null || sampleInv.tests.plain.test-ok.pos.file == null;
-      expected = true;
+      expr = sampleInv.tests.plain.test-ok.pos;
+      expected = null;
     };
 
     test-select-value-suite-and-cell = {

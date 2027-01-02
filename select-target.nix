@@ -1,7 +1,4 @@
 # Pure test-inventory and target-selection helpers shared by `flake.testInventory` and `ci` CLI.
-{
-  lib ? null,
-}:
 let
   hasPrefix = q: s: builtins.substring 0 (builtins.stringLength q) s == q;
   removePrefix =
@@ -43,10 +40,16 @@ let
               if pos == null then
                 null
               else
-                {
+                let
                   file = relFile (pos.file or null);
-                  inherit (pos) line;
-                };
+                in
+                if file == null then
+                  null
+                else
+                  {
+                    inherit file;
+                    inherit (pos) line;
+                  };
           }
         ) subtests
       );
