@@ -51,9 +51,7 @@ the harness plus the tools, with no library it did not ask for.
 
 A test module sets `flake.tests.<suite>.<name> = { expr; expected; };` and receives `name`,
 `genInputs`, `genPrelude` and whatever `specialArgs` adds. Run the suites with
-`nix develop ./ci --command ci`. Bare `ci` guards the read domain and runs
-`nix-unit --flake ./ci#tests`. Its printed `N/N successful` count comes from nix-unit's linked
-evaluator (nix-expr 2.35.6 at the current pin), whichever `nix` is on PATH.
+`nix develop ./ci --command ci`. Bare `ci` guards the read domain, reads back the `nix` binary on PATH (`readbackEvaluator` — failing on a wrong family or unreadable `nix`, and printing a plain-words note without failing on a same-family version difference), and runs `nix-unit --flake ./ci#tests`. That readback proves which `nix` runs the CLI and `checks.*`, **not** the evaluator `nix-unit` is linked with (`nix-expr` 2.35.6 at the current pin, whatever stands on PATH), which produces the printed `N/N successful` count.
 
 Bare `ci` then builds every declared check except `tests-error`, one per `nix build` so each failure
 is named. **The per-evaluator value gate is `checks.default`.** The `nix` on PATH evaluates the
