@@ -99,6 +99,7 @@
         ./staged-commit-hook.nix
         ./staged-commit-hook-sparse.nix
         ./memory-cap.nix
+        ./selector-and-inventory.nix
         ./agents-md-sheet-arms.nix
         ./agents-md-span-arms.nix
         # The harness publishes no root `default.nix`; its surface is the flake's `lib`.

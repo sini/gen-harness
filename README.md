@@ -53,6 +53,12 @@ A test module sets `flake.tests.<suite>.<name> = { expr; expected; };` and recei
 `genInputs`, `genPrelude` and whatever `specialArgs` adds. Run the suites with
 `nix develop ./ci --command ci`. Bare `ci` guards the read domain, reads back the `nix` binary on PATH (`readbackEvaluator` — failing on a wrong family or unreadable `nix`, and printing a plain-words note without failing on a same-family version difference), and runs `nix-unit --flake ./ci#tests`. That readback proves which `nix` runs the CLI and `checks.*`, **not** the evaluator `nix-unit` is linked with (`nix-expr` 2.35.6 at the current pin, whatever stands on PATH), which produces the printed `N/N successful` count.
 
+A test leaf may carry an optional open `meta` record (e.g. `{ description; tags; capability; notes; refs; platforms; }`), exposed lazily alongside repo-relative source positions as `flake.testInventory` (`ci --inventory`). Targeted `ci <suite>` runs both `tests` and `testsError` sequentially if the suite has cells on both planes; `ci <suite.test>` auto-selects its plane when unique and refuses ambiguous or missing targets (`rc=1`). Explicit `ci --tests-error [<target>]` runs the locked evaluator's process reader, and `ci --tests-error-type [<target>]` checks `expectedError.type` via `nix-unit`. Discover tagged tests via `jq`, then run directly:
+
+```sh
+nix eval --json ./ci#testInventory | jq -r '.tests | to_entries[] | .key as $s | .value | to_entries[] | select((.value.meta.tags // []) | index("deadbug")) | "\($s).\(.key)"'
+```
+
 Bare `ci` then builds every declared check except `tests-error`, one per `nix build` so each failure
 is named. **The per-evaluator value gate is `checks.default`.** The `nix` on PATH evaluates the
 assertions over `flake.tests` when evaluating that check and gives a pass or fail without a count.

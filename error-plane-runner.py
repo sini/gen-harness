@@ -80,7 +80,24 @@ def nix_eval(env, expr):
 
 
 def main():
-    root = sys.argv[1]
+    args = sys.argv[1:]
+    select = None
+    select_path = None
+    if "--select" in args:
+        idx = args.index("--select")
+        if idx + 1 >= len(args) or not args[idx + 1]:
+            print("CONTROL FAILED: --select requires a non-empty target", file=sys.stderr)
+            return 2
+        select = args[idx + 1]
+        args = args[:idx] + args[idx + 2 :]
+    if "--select-path" in args:
+        idx = args.index("--select-path")
+        if idx + 1 >= len(args) or not args[idx + 1]:
+            print("CONTROL FAILED: --select-path requires a JSON path array", file=sys.stderr)
+            return 2
+        select_path = json.loads(args[idx + 1])
+        args = args[:idx] + args[idx + 2 :]
+    root = args[0]
     try:
         ver = subprocess.run(["nix", "--version"], capture_output=True, text=True, check=True)
     except (OSError, subprocess.CalledProcessError) as e:
@@ -96,7 +113,7 @@ def main():
     # 36045352952 and a local depth-1 clone).
     # The second argument overrides the ref: `checks.tests-error` (`error-plane-check.nix`) runs this
     # program in a build sandbox over an offline `path:` copy of the tree.
-    ref = sys.argv[2] if len(sys.argv) > 2 else f"git+file://{root}?dir=ci&shallow=1"
+    ref = args[1] if len(args) > 1 else f"git+file://{root}?dir=ci&shallow=1"
     env = dict(os.environ, GEN_REF=ref)
     r = nix_eval(env, LIST)
     if r.returncode != 0:
@@ -105,6 +122,25 @@ def main():
     listing = json.loads(r.stdout)
     # The declaration is the CELLS (`error-plane-declared.nix`), never a file name (den-hoag-o7kjc).
     cells, declared = listing["cells"], listing["declared"]
+    if select_path is not None:
+        if len(select_path) == 1:
+            cells = [c for c in cells if len(c["path"]) >= 1 and c["path"][0] == select_path[0]]
+        else:
+            cells = [c for c in cells if c["path"] == select_path]
+        if not cells:
+            print(f"REFUSED: error path {select_path!r} matched 0 cells (missing or empty)", file=sys.stderr)
+            return 1
+    elif select is not None:
+        suite_hits = [c for c in cells if len(c["path"]) >= 1 and c["path"][0] == select]
+        cell_hits = [c for c in cells if len(c["path"]) == 2 and f"{c['path'][0]}.{c['path'][1]}" == select]
+        distinct_cell_paths = {tuple(c["path"]) for c in cell_hits}
+        if (suite_hits and cell_hits) or len(distinct_cell_paths) > 1:
+            print(f"REFUSED: error target '{select}' is ambiguous (multiple path matches)", file=sys.stderr)
+            return 1
+        cells = suite_hits or cell_hits
+        if not cells:
+            print(f"REFUSED: error target '{select}' matched 0 cells (missing or empty)", file=sys.stderr)
+            return 1
     if not cells:
         if declared:
             print("0/0 successful — REFUSED: an error plane is declared (errorPlane.declared) and collected 0 cells, the false pass.")

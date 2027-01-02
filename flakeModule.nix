@@ -354,6 +354,15 @@ in
       _suite: subtests: lib.mapAttrs (tn: t: { ${tn} = t; }) subtests
     ) config.flake.tests;
 
+    flake.testErrorSingletons = lib.mapAttrs (
+      _suite: subtests: lib.mapAttrs (tn: t: { ${tn} = t; }) subtests
+    ) config.flake.testsError;
+
+    flake.testInventory = (import ./select-target.nix { inherit lib; }).inventoryOf {
+      sourceRoot = inputs.self.sourceInfo.outPath;
+      inherit (config.flake) tests testsError;
+    };
+
     # ★ THE ERROR-PLANE DECLARATION, PUBLISHED, so a reader outside this evaluation takes the same
     # predicate `checks.tests-error` exists on rather than probing for a file (den-hoag-o7kjc).
     # `evaluators.yml`'s `evaluator identity` reads `declared` and a declarer's `engine` in ONE
@@ -777,7 +786,26 @@ in
                 # pinned engine, in the sandbox, over the lock as written — so a cell that depends
                 # on the host evaluator or environment passes the runner and reds CI's flake check.
                 # Both run whatever the other says; the runner's rc wins when it is non-zero.
+                if [ "''${1:-}" = "--inventory" ]; then
+                  exec nix eval --json "$FLAKE_ROOT/ci#testInventory"
+                fi
+
+                selectPlan() {
+                  local plane=$1 sel=$2 selJson
+                  selJson=$(${pkgs.python3}/bin/python3 -c 'import json,sys; print(json.dumps(sys.argv[1]))' "$sel")
+                  nix eval --impure --json "$FLAKE_ROOT/ci#testInventory" --apply \
+                    "inv: (import ${./select-target.nix} { }).selectTarget { inventory = inv; plane = \"$plane\"; target = $selJson; }"
+                }
+
                 if [ "''${1:-}" = "--tests-error" ]; then
+                  if [ -n "''${2:-}" ]; then
+                    plan=$(selectPlan testsError "$2") || exit $?
+                    status=$(${pkgs.python3}/bin/python3 -c 'import json,sys; print(json.loads(sys.argv[1])["status"])' "$plan")
+                    [ "$status" = error ] || { echo "ci: REFUSED: error target '$2' is $status" >&2; exit 1; }
+                    ePath=$(${pkgs.python3}/bin/python3 -c 'import json,sys; print(json.dumps(json.loads(sys.argv[1])["ePath"]))' "$plan")
+                    exec "${processPlaneCmd.lockEvaluator}/bin/${name}-ci-lock-evaluator" "$FLAKE_ROOT" \
+                      ${pkgs.python3}/bin/python3 ${./error-plane-runner.py} "$FLAKE_ROOT" --select-path "$ePath"
+                  fi
                   rc=0
                   "${processPlaneCmd.lockEvaluator}/bin/${name}-ci-lock-evaluator" "$FLAKE_ROOT" \
                     ${pkgs.python3}/bin/python3 ${./error-plane-runner.py} "$FLAKE_ROOT" || rc=$?
@@ -786,6 +814,19 @@ in
                     buildChecks tests-error || { [ "$rc" -ne 0 ] || rc=1; }
                   fi
                   exit "$rc"
+                fi
+
+                # Exact `expectedError.type` check via upstream-linked nix-unit (separate from locked `--tests-error`).
+                if [ "''${1:-}" = "--tests-error-type" ]; then
+                  if [ -n "''${2:-}" ]; then
+                    plan=$(selectPlan testsError "$2") || exit $?
+                    status=$(${pkgs.python3}/bin/python3 -c 'import json,sys; print(json.loads(sys.argv[1])["status"])' "$plan")
+                    [ "$status" = error ] || { echo "ci: REFUSED: error-type target '$2' is $status" >&2; exit 1; }
+                    etarget=$(${pkgs.python3}/bin/python3 -c 'import json,sys; print(json.loads(sys.argv[1])["eAttr"])' "$plan")
+                  else
+                    etarget="testsError"
+                  fi
+                  exec nix-unit --flake "$FLAKE_ROOT/ci#$etarget" --gc-roots-dir "$FLAKE_ROOT/ci/.gcroots" "''${@:3}"
                 fi
 
                 # `ci --tests-process`: the process plane (`apps.<system>.tests-process`) run on the
@@ -804,10 +845,44 @@ in
                 # `#tests.<suite>.<test>` (a bare leaf, no test-prefixed child) reports a silent
                 # `0/0 successful`. `testSingletons.<suite>.<test>` re-nests the leaf under a child keyed
                 # by its own test-prefixed name, so the singleton runs 1/1. Bare suite / no arg → `tests`.
-                if [ -n "''${1:-}" ] && [ "''${1#*.}" != "''$1" ]; then
-                  target="testSingletons.$1"
+                if [ -n "''${1:-}" ]; then
+                  plan=$(selectPlan auto "$1") || exit $?
+                  status=$(${pkgs.python3}/bin/python3 -c 'import json,sys; print(json.loads(sys.argv[1])["status"])' "$plan")
+                  case "$status" in
+                    ambiguous-dot)
+                      echo "ci: REFUSED: target '$1' is ambiguous (matches multiple dotted suite/cell splits)" >&2
+                      exit 1
+                      ;;
+                    ambiguous-plane)
+                      echo "ci: REFUSED: cell '$1' exists in both tests and testsError; pass --tests-error or --tests-error-type" >&2
+                      exit 1
+                      ;;
+                    missing)
+                      echo "ci: REFUSED: target '$1' matched 0 tests across tests and testsError" >&2
+                      exit 1
+                      ;;
+                    both-suites)
+                      vAttr=$(${pkgs.python3}/bin/python3 -c 'import json,sys; print(json.loads(sys.argv[1])["vAttr"])' "$plan")
+                      ePath=$(${pkgs.python3}/bin/python3 -c 'import json,sys; print(json.dumps(json.loads(sys.argv[1])["ePath"]))' "$plan")
+                      vrc=0
+                      nix-unit --flake "$FLAKE_ROOT/ci#$vAttr" --gc-roots-dir "$FLAKE_ROOT/ci/.gcroots" "''${@:2}" || vrc=$?
+                      erc=0
+                      "${processPlaneCmd.lockEvaluator}/bin/${name}-ci-lock-evaluator" "$FLAKE_ROOT" \
+                        ${pkgs.python3}/bin/python3 ${./error-plane-runner.py} "$FLAKE_ROOT" --select-path "$ePath" || erc=$?
+                      [ "$vrc" -eq 0 ] && [ "$erc" -eq 0 ] || exit 1
+                      exit 0
+                      ;;
+                    error)
+                      ePath=$(${pkgs.python3}/bin/python3 -c 'import json,sys; print(json.dumps(json.loads(sys.argv[1])["ePath"]))' "$plan")
+                      exec "${processPlaneCmd.lockEvaluator}/bin/${name}-ci-lock-evaluator" "$FLAKE_ROOT" \
+                        ${pkgs.python3}/bin/python3 ${./error-plane-runner.py} "$FLAKE_ROOT" --select-path "$ePath"
+                      ;;
+                    value)
+                      target=$(${pkgs.python3}/bin/python3 -c 'import json,sys; print(json.loads(sys.argv[1])["vAttr"])' "$plan")
+                      ;;
+                  esac
                 else
-                  target="tests''${1:+.$1}"
+                  target="tests"
                 fi
                 nix-unit \
                   --flake "$FLAKE_ROOT/ci#$target" \
